@@ -1,0 +1,19 @@
+# Auto detect text files and perform LF normalization
+* text=auto eol=lf
+
+# Source code language statistics (GitHub Linguist)
+work/TutorVoiceNative/Sources/*.swift linguist-language=Swift
+outputs/02-语音家教体验小样.html linguist-language=HTML
+outputs/同桌老师.app/Contents/Resources/app/index.html linguist-generated=true
+docs/** linguist-documentation=true
+outputs/*.md linguist-documentation=true
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.icns binary
+*.wav binary
+*.mp3 binary
+*.pdf binary
+outputs/同桌老师原生版.app/Contents/MacOS/TutorVoice binary

@@ -1,10 +1,74 @@
-# macOS
-.DS_Store
+# =============================================================================
+# oneByone (同桌老师 · TutorVoice) - Git Ignore Rules
+# =============================================================================
 
-# Local MLX Model Caches & Python Virtual Environments (Multi-GB)
+# --- 1. macOS & System Files ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# --- 2. Swift / Xcode / Native Build Artifacts ---
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/project.xcworkspace/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+*.dSYM.zip
+*.dSYM
+*.o
+*.dylib
+*.a
+
+# --- 3. Local AI Models, HuggingFace & MLX Caches (Multi-GB) ---
 work/BreezeMLX/cache/
 work/BreezeMLX/uv-cache/
 work/gust-breeze-tts-2-mlx-server/
 work/tools/
-*.pyc
+models/
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.pth
+*.onnx
+*.mlx
+
+# --- 4. Python / Virtual Environments ---
+.venv/
+venv/
+env/
 __pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# --- 5. Web / Node / Frontend Tooling ---
+node_modules/
+dist/
+.parcel-cache/
+.next/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# --- 6. IDEs & Editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- 7. Environment Variables, Secrets & Local User State ---
+.env
+.env.*
+!.env.example
+*-settings.local.json
+platform-state.local.json
+/tmp/
