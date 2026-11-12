@@ -1,0 +1,10 @@
+# macOS
+.DS_Store
+
+# Local MLX Model Caches & Python Virtual Environments (Multi-GB)
+work/BreezeMLX/cache/
+work/BreezeMLX/uv-cache/
+work/gust-breeze-tts-2-mlx-server/
+work/tools/
+*.pyc
+__pycache__/

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>同桌老师原生版</string>
+  <key>CFBundleDisplayName</key>
+  <string>同桌老师原生版</string>
+  <key>CFBundleIdentifier</key>
+  <string>local.tutorvoice.native</string>
+  <key>CFBundleVersion</key>
+  <string>0.3.0</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleExecutable</key>
+  <string>TutorVoice</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>用于让学生通过语音回答老师的问题。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>用于将学生的语音回答实时转写为文字，实现一对一沉浸式课堂互动。</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+</dict>
+</plist>

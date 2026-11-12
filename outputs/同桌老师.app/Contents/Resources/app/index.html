@@ -1,0 +1,1365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>同桌老师 · 通用一对一沉浸式语音学习平台</title>
+  <style>
+    :root {
+      --bg-stage: #FFFFFF;
+      --bg-canvas: #F8F9FA;
+      --surface: #FFFFFF;
+      --surface-muted: #F3F4F6;
+      --ink: #09090B;
+      --ink-secondary: #52525B;
+      --ink-tertiary: #A1A1AA;
+      --line: #E4E4E7;
+      --line-subtle: #F1F2F4;
+      --accent: #10A37F;
+      --accent-soft: #ECFDF5;
+      --amber: #D97706;
+      --amber-soft: #FEF3C7;
+      --blue: #2563EB;
+      --blue-soft: #EFF6FF;
+      --purple: #7C3AED;
+      --purple-soft: #F3E8FF;
+      --danger: #DC2626;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg-canvas);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    .app {
+      height: 100vh;
+      display: grid;
+      grid-template-columns: 390px 1fr;
+    }
+
+    /* Left Voice Stage */
+    .stage {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: 20px 24px 24px;
+      background: var(--bg-stage);
+      border-right: 1px solid var(--line);
+      user-select: none;
+    }
+
+    .stage-top {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .brand-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--ink);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .engine-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 10px;
+      font-weight: 600;
+    }
+
+    .engine-pill i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .icon-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: #FAFAFA;
+      color: var(--ink-secondary);
+      font-size: 11.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .icon-btn:hover { background: var(--surface-muted); color: var(--ink); }
+
+    .orb-zone {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      width: 100%;
+    }
+
+    .orb-canvas-wrap {
+      position: relative;
+      width: 240px;
+      height: 240px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    canvas#orb {
+      width: 240px;
+      height: 240px;
+    }
+
+    .state-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      border: 1px solid var(--line);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .state-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #6366F1;
+    }
+    .state-dot.speaking { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    .state-dot.listening { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+
+    .live-caption {
+      min-height: 44px;
+      max-width: 330px;
+      text-align: center;
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      line-height: 1.55;
+      margin: 0;
+    }
+
+    .socratic-bar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .socratic-chip {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-muted);
+      color: var(--ink-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .socratic-chip:hover {
+      border-color: var(--ink);
+      color: var(--ink);
+      background: #fff;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.92);
+      border: 1px solid var(--line);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.05);
+    }
+
+    .ctrl-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: none;
+      background: var(--surface-muted);
+      color: var(--ink);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .ctrl-btn.primary {
+      width: 46px;
+      height: 46px;
+      background: var(--ink);
+      color: #fff;
+    }
+    .ctrl-btn.listening-active {
+      background: var(--amber);
+      color: #fff;
+    }
+    .ctrl-btn.danger {
+      background: #FEF2F2;
+      color: var(--danger);
+    }
+
+    /* Right Workspace */
+    .desk {
+      height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      background: var(--bg-canvas);
+    }
+
+    .desk-header {
+      padding: 14px 28px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .subject-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .subject-select {
+      appearance: none;
+      padding: 5px 28px 5px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface-muted);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+      cursor: pointer;
+    }
+
+    .new-course-btn {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: none;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .course-title {
+      margin: 4px 0 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .progress-track {
+      width: 76px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width .25s;
+    }
+
+    .module-row {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tabs {
+      flex: 1;
+      display: flex;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 9px;
+      background: #F1F2F4;
+      overflow-x: auto;
+    }
+
+    .tab {
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+
+    .module-mgr-btn {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .content {
+      overflow-y: auto;
+      padding: 20px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px 20px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.02);
+    }
+    .card.accent { border-color: rgba(16,163,127,0.35); }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .card-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge.amber { background: var(--amber-soft); color: var(--amber); }
+    .badge.blue { background: var(--blue-soft); color: var(--blue); }
+    .badge.purple { background: var(--purple-soft); color: var(--purple); }
+
+    .prompt-title {
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.5;
+      margin: 0 0 8px;
+    }
+
+    .callout {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      font-size: 12.5px;
+      font-weight: 500;
+      margin-top: 8px;
+    }
+    .callout::before {
+      content: "";
+      width: 3px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .board-box {
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      border: 1px solid var(--line-subtle);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.75;
+      white-space: pre-line;
+    }
+
+    /* Knowledge Map Styles */
+    .km-layout {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 14px;
+    }
+    .km-branch {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px;
+      background: #FAFAFA;
+      margin-bottom: 10px;
+    }
+    .km-node-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .km-node {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .km-node.selected {
+      border-color: var(--ink);
+      box-shadow: 0 0 0 2px rgba(24,24,27,0.1);
+    }
+    .dot-mastered { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    .dot-review { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+    .dot-unlearned { width: 8px; height: 8px; border-radius: 50%; background: #A1A1AA; }
+
+    /* Piano Keyboard */
+    .piano {
+      display: flex;
+      gap: 4px;
+      padding: 12px;
+      background: #18181B;
+      border-radius: 10px;
+      justify-content: center;
+    }
+    .piano-key {
+      width: 44px;
+      height: 110px;
+      border-radius: 6px;
+      border: none;
+      background: #fff;
+      color: #18181B;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding-bottom: 8px;
+      cursor: pointer;
+    }
+    .piano-key.black {
+      background: #27272A;
+      color: #fff;
+      height: 78px;
+      width: 34px;
+    }
+    .piano-key:active { background: #ECFDF5; transform: translateY(2px); }
+
+    /* Immersive Voice-First Reply Dock */
+    .voice-dock {
+      padding: 10px 28px 12px;
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .voice-dock-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mode-select {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .voice-capsule {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      border: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .voice-capsule.listening {
+      background: #FFFBEB;
+      border-color: rgba(217,119,6,0.45);
+    }
+
+    .sim-chips {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+    }
+    .sim-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: none;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .type-toggle-btn {
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface-muted);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    .type-drawer {
+      display: none;
+      gap: 8px;
+    }
+    .type-drawer.open { display: flex; }
+    .type-input {
+      flex: 1;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(9,9,11,0.45);
+      display: none;
+      place-items: center;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal {
+      width: 520px;
+      background: #fff;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.18);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Left Voice Stage -->
+    <aside class="stage">
+      <div class="stage-top">
+        <div class="brand">
+          <div class="brand-icon">同</div>
+          <span>同桌老师</span>
+          <span class="engine-pill"><i></i>Breeze MLX</span>
+        </div>
+        <div class="icon-actions">
+          <button class="icon-btn" onclick="document.getElementById('fileInput').click()" title="导入资料生成导图">📂 资料</button>
+          <button class="icon-btn" onclick="exportReport()" title="导出今日学习档案">📝 战报</button>
+        </div>
+      </div>
+
+      <div class="orb-zone">
+        <div class="orb-canvas-wrap" onclick="mainAction()">
+          <canvas id="orb" width="480" height="480"></canvas>
+        </div>
+        <div class="state-badge">
+          <span class="state-dot" id="stateDot"></span>
+          <span id="stateText">准备就绪 · 点击开始一对一上课</span>
+        </div>
+        <p class="live-caption" id="liveCaption">从你上次卡住的考点开始，默认使用语音一对一互动。</p>
+        <div class="socratic-bar">
+          <button class="socratic-chip" onclick="explainAnalogy()">💡 没听懂·换类比</button>
+          <button class="socratic-chip" onclick="triggerPrereq()">🧩 补10分钟前置</button>
+          <button class="socratic-chip" onclick="startFeynman()">✋ 我来费曼复述</button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="ctrl-btn" onclick="switchTab('knowledgeMap')" title="知识点梳理导图">🗺</button>
+        <button class="ctrl-btn primary" id="mainBtn" onclick="mainAction()">▶</button>
+        <button class="ctrl-btn" id="micBtn" onclick="toggleVoiceCapture()" title="语音回答">🎙</button>
+        <button class="ctrl-btn danger" onclick="resetCourse()" title="从头开始">↺</button>
+      </div>
+    </aside>
+
+    <!-- Right Workspace -->
+    <main class="desk">
+      <header class="desk-header">
+        <div class="header-top">
+          <div>
+            <div class="subject-bar">
+              <select class="subject-select" id="courseSelect" onchange="selectCourse(this.value)"></select>
+              <span class="badge" id="stepTag">清旧账</span>
+              <button class="new-course-btn" onclick="openNewCourseModal()">＋ 新建学科</button>
+            </div>
+            <h1 class="course-title" id="courseTitle">编程 · Redis 缓存与双写一致性</h1>
+          </div>
+          <div class="progress-wrap">
+            <span id="stepCounter">01 / 05</span>
+            <div class="progress-track"><div class="progress-fill" id="progressFill" style="width:20%"></div></div>
+          </div>
+        </div>
+
+        <div class="module-row">
+          <div class="tabs" id="moduleTabs"></div>
+          <button class="module-mgr-btn" onclick="openModuleModal()">⊞ ＋ 模块</button>
+        </div>
+      </header>
+
+      <section class="content" id="panelContainer"></section>
+
+      <!-- Default Voice-First Bottom Dock -->
+      <footer class="voice-dock">
+        <div class="voice-dock-main">
+          <select class="mode-select" id="voiceModeSelect" onchange="changeVoiceMode(this.value)">
+            <option value="auto">🎙 自动免提</option>
+            <option value="ptt">👆 按键说话</option>
+          </select>
+
+          <div class="voice-capsule" id="voiceCapsule">
+            <span id="voiceStatusLabel">默认全语音互动：老师提问后直接开口回答，或点右侧模拟语音胶囊</span>
+            <div class="sim-chips" id="simChips"></div>
+          </div>
+
+          <button class="type-toggle-btn" onclick="toggleTypeDrawer()">⌨️ 打字</button>
+        </div>
+
+        <div class="type-drawer" id="typeDrawer">
+          <input class="type-input" id="textAnswerInput" placeholder="兜底文字输入：说清核心因果即可，回车提交…" onkeydown="if(event.key==='Enter')submitTextAnswer()" />
+          <button class="module-mgr-btn" style="background:#18181B;color:#fff" onclick="submitTextAnswer()">发送</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <input type="file" id="fileInput" style="display:none" accept=".md,.txt,.json,.py,.java,.swift" onchange="handleFileUpload(event)" />
+
+  <!-- Module Manager Modal -->
+  <div class="modal-backdrop" id="moduleModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <h3 style="margin:0;font-size:16px">可插拔教学模块管理</h3>
+        <button class="icon-btn" onclick="closeModuleModal()">完成</button>
+      </div>
+      <p style="font-size:12px;color:var(--ink-secondary);margin-top:0">自由勾选当前学科需要展示的模块栏（如英语开启单词检测与精读，音乐开启乐理与练歌）：</p>
+      <div id="moduleCheckboxes" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0"></div>
+    </div>
+  </div>
+
+  <!-- New Course Modal -->
+  <div class="modal-backdrop" id="newCourseModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <h3 style="margin:0;font-size:16px">＋ 新建自定义学科课程</h3>
+        <button class="icon-btn" onclick="closeNewCourseModal()">关闭</button>
+      </div>
+      <p style="font-size:12px;color:var(--ink-secondary);margin-top:0">一键套用语数英物化地生政或艺术模板，自動挂载对应模块与知识导图：</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+        <button class="socratic-chip" onclick="fillPreset('高三地理 · 大气环流与季风气候','三圈环流、海陆热力性质差异、副热带高压带')">🌍 地理·大气环流</button>
+        <button class="socratic-chip" onclick="fillPreset('高中化学 · 原电池与氧化还原','负极失电子氧化、正极得电子还原、盐桥离子迁移')">🧪 化学·原电池</button>
+        <button class="socratic-chip" onclick="fillPreset('美术鉴赏 · 印象派光影与色彩','莫奈外光写生、色彩并置混合、打破固有色')">🎨 美术·印象派</button>
+        <button class="socratic-chip" onclick="fillPreset('高中生物 · 光合作用光反应与暗反应','类囊体薄膜ATP/NADPH、卡尔文循环C3还原')">🧬 生物·光合作用</button>
+      </div>
+      <input class="type-input" id="newCourseName" placeholder="课程名称，如：高三地理 · 大气环流与季风气候" style="width:100%;margin-bottom:8px" />
+      <input class="type-input" id="newCourseTopics" placeholder="核心考点（顿号或逗号分隔）" style="width:100%;margin-bottom:14px" />
+      <button class="module-mgr-btn" style="background:#18181B;color:#fff;width:100%;padding:9px" onclick="createCustomCourse()">创建并进入一对一课堂</button>
+    </div>
+  </div>
+
+  <script>
+    const ALL_MODULES = [
+      { id: 'current', label: '🎙 当前讲解' },
+      { id: 'knowledgeMap', label: '🗺 知识点梳理' },
+      { id: 'vocabTest', label: '🔤 单词检测' },
+      { id: 'englishReading', label: '📖 英语文章阅读' },
+      { id: 'musicTheory', label: '🎹 乐理学习' },
+      { id: 'songPractice', label: '🎵 歌曲练习' },
+      { id: 'questions', label: '🎯 错题队列' },
+      { id: 'notes', label: '⌘ 板书 / 终端' },
+      { id: 'article', label: '📄 精讲文章' },
+      { id: 'files', label: '📂 学习资料' }
+    ];
+
+    const COURSES = [
+      {
+        id: 'redis',
+        name: '编程 · Redis 缓存与双写一致性',
+        modules: ['current', 'knowledgeMap', 'questions', 'notes', 'article', 'files'],
+        analogy: '就像餐厅把今日特价写在门口黑板上（Redis），后厨账本是数据库（MySQL）。每次改价与其擦黑板重写全套菜单，不如直接擦掉旧数字，等下一位客人问起时再看一眼账本写上去。',
+        prereq: '幂等性（Idempotency）：同一个操作执行 1 次和执行 100 次，对系统产生的最终状态完全一致。DEL key 就是典型幂等操作。',
+        steps: [
+          { tag: '清错题', mode: 'speak', speech: '先不急着往前走。上次「删缓存而不是更新缓存」，你第一个关键词答对了，第二个还差一步。今天我们就把这一条主线走完。', board: '今天只做一件事：把错题 #02 讲透\n开场不抽新题，只清到期错题', sample: ['我准备好清这道错题了'] },
+          { tag: '提问 1/2', mode: 'ask', speech: '如果每次改完数据库都顺手改一次 Redis，10 次写库但只有 1 次读，会发生什么？先用你自己的话说。', board: '问题 1：为什么优先删除缓存？\n提示词：无效写缓存 / 懒加载 / 并发覆盖', kw: ['无效','懒加载','浪费','覆盖'], right: '对，核心就是避免无效写和并发乱序覆盖。删掉是最省事的幂等动作。', wrong: '接近了。记住两个词：一是「避免无效写缓存」，二是「懒加载按需回源」。', sample: ['9次写缓存都白做了，删掉等真正有人读再回源加载'] },
+          { tag: '讲透一点', mode: 'speak', speech: '再看双写顺序：如果先删缓存再改数据库，中间夹进来一个读请求，会把旧数据重新塞回缓存。所以工程上优先先改数据库，再删缓存。', board: '先删缓存 ❌：删缓存 -> 并发读回填旧值 -> 改库 -> 永久脏数据\n先改数据库 ✅：改库成功 -> 删缓存 -> 下次读加载新值', sample: ['明白先后顺序了'] },
+          { tag: '提问 2/2', mode: 'ask', speech: '把刚才两步合起来：更新商铺数据时，正确动作顺序是什么？为什么？', board: '终极复盘：操作顺序 + 核心原因', kw: ['先改','再删','旧值','脏'], right: '非常漂亮！先改数据库、再删缓存，这道错题今天彻底从队列里清掉了！', wrong: '顺序是「先改数据库，再删缓存」，为了防止并发读把旧数据写回缓存。', sample: ['先更新数据库再删除缓存，防止并发读请求把旧值回填到缓存'] }
+        ],
+        knowledgeBranches: [
+          { title: '缓存穿透与雪崩防护', nodes: [
+            { id: 'r1', title: '缓存空对象 (TTL=2min)', state: 'mastered', speech: '把数据库查不到的空结果也缓存两分钟，挡住高频无效穿透。', quiz: '缓存空对象主要解决什么问题？' },
+            { id: 'r2', title: '布隆过滤器位图拦截', state: 'mastered', speech: '布隆过滤器判断不存在就一定不存在，存在则可能存在。', quiz: '布隆过滤器说不存在的时候，数据有可能在库里吗？' }
+          ]},
+          { title: 'Cache Aside 双写一致性', nodes: [
+            { id: 'r3', title: '删缓存 vs 更新缓存', state: 'review', speech: '写多读少时每次更新缓存都是浪费，且并发写容易乱序，所以优先删缓存。', quiz: '为什么写多读少场景不直接更新缓存？' },
+            { id: 'r4', title: '先改库再删缓存时序', state: 'review', speech: '先改数据库再删缓存，把并发读回填旧值的概率压到最低。', quiz: '为什么不能先删缓存再改数据库？' }
+          ]}
+        ]
+      },
+      {
+        id: 'english',
+        name: '英语 · 核心词根与外刊精读',
+        modules: ['current', 'vocabTest', 'englishReading', 'knowledgeMap', 'questions', 'notes'],
+        analogy: '英语长难句就像一棵挂满彩灯的圣诞树：先抓主干（谁做了什么），再看挂在上面的定语和状语从句，千万别从第一个词逐字硬译。',
+        prereq: '词根拆解法：拉丁词根为骨（如 scrut=翻找检查），前缀定方向，后缀定词性。背一个词根等于同时掌握一串家族词。',
+        steps: [
+          { tag: '清错题', mode: 'speak', speech: '欢迎来到英语一对一精读课。上次你在阅读里把 scrutinize 和 browse 混为一谈了，今天我们先清掉这个词根，再带你精读经济学人段落。', board: '今日主线：scrutinize 词义辨析 + 外刊倒装长难句拆解', sample: ['好，开始清词根'] },
+          { tag: '词汇抽查', mode: 'ask', speech: '当外刊写到 Regulators scrutinized the merger，这里的 scrutinize 是随便看看，还是像翻垃圾桶一样逐字挑刺审查？', board: '词汇辨析：scrutinize vs browse\n语境：Regulators scrutinized the tech merger.', kw: ['审查','仔细','挑刺','严格','细看'], right: '完全正确！scrutinize 就是拿着放大镜逐字审查，绝不是随便浏览。', wrong: '记住它的词源是翻找挑拣，在监管语境下一定是「严格细致地审查」。', sample: ['是拿着放大镜一样严格细致地逐字审查，不是随便浏览'] },
+          { tag: '长难句拆解', mode: 'ask', speech: '看这句倒装：Rarely do breakthroughs emerge in isolation。去掉否定副词倒装后，它的核心意思是什么？', board: '长难句：Rarely do breakthroughs emerge in isolation.\n结构：否定词 Rarely 置首 + 助动词 do 提前', kw: ['很少','孤立','单打独斗','突破'], right: '抓得非常准！意思是重大突破极少在孤立状态下产生。', wrong: 'Rarely 是极少，in isolation 是孤立地，合起来就是「突破很少孤立产生」。', sample: ['重大技术突破极少在孤立闭门造车的状态下产生'] }
+        ],
+        vocab: [
+          { word: 'scrutinize', phonetic: '/ˈskruːtənaɪz/', pos: 'v. 细致审查；吹毛求疵地检查', root: 'scruta (翻找检查) + -ize', example: 'Regulators scrutinized every clause of the cross-border acquisition.' },
+          { word: 'ubiquitous', phonetic: '/juːˈbɪkwɪtəs/', pos: 'adj. 无处不在的；普遍存在的', root: 'ubique (到处) + -ous', example: 'On-device voice tutors are becoming ubiquitous in daily learning.' },
+          { word: 'mitigate', phonetic: '/ˈmɪtɪɡeɪt/', pos: 'v. 缓和；减轻（风险或冲击）', root: 'mitis (温和) + -gate', example: 'Staggered TTL expiration mitigates the risk of cache avalanche.' }
+        ],
+        passage: [
+          { en: 'Rarely do transformative breakthroughs in artificial intelligence emerge in complete isolation; rather, they crystallize when rigorous theoretical scrutiny meets relentless engineering iteration.', zh: '人工智能领域的颠覆性突破极少在完全孤立的状态下诞生；相反，当严密的理论审视遇上不懈的工程迭代时，它们才会真正结晶。', note: 'Rarely 置于句首触发部分倒装（do breakthroughs emerge）。' },
+          { en: 'While passive reading creates a comforting illusion of competence, active vocal retrieval forces the learner to confront gaps in causal reasoning immediately.', zh: '虽然被动阅读会营造一种令人舒适的「学会幻觉」，但主动开口复述会迫使学习者立即直面因果推理中的漏洞。', note: 'While 引导让步状语从句，illusion of competence 指「能力幻觉/假性学会」。' }
+        ],
+        knowledgeBranches: [
+          { title: '外刊高频核心词族', nodes: [
+            { id: 'e1', title: 'scrutinize (细致审查)', state: 'review', speech: 'scrutinize 强调像监管审计一样逐字逐句挑刺检查。', quiz: 'scrutinize 能用来表示睡前随便刷手机吗？为什么？' },
+            { id: 'e2', title: 'mitigate (缓和减轻)', state: 'unlearned', speech: 'mitigate 常搭配 risk、impact，表示减轻负面冲击。', quiz: 'mitigate 最常搭配哪类宾语？' }
+          ]},
+          { title: '外刊长难句语法骨架', nodes: [
+            { id: 'e3', title: '否定副词置首部分倒装', state: 'mastered', speech: 'Rarely / Seldom / Never 放句首时，助动词要提到主语前面。', quiz: 'Rarely 放句首时语序会发生什么变化？' }
+          ]}
+        ]
+      },
+      {
+        id: 'music',
+        name: '音乐 · 流行乐理与视唱练耳',
+        modules: ['current', 'musicTheory', 'songPractice', 'knowledgeMap', 'notes'],
+        analogy: '大三和弦像晴天正午的阳光，小三和弦像阴雨天的微凉，而大七和弦就像傍晚咖啡馆里的暖黄灯光——决定色彩的就是三音和七音。',
+        prereq: '半音与全音：钢琴上相邻两个键（无论黑白）之间是 1 个半音；大三度包含 4 个半音，小三度包含 3 个半音。',
+        steps: [
+          { tag: '清错题', mode: 'speak', speech: '今天我们把乐理和耳朵连起来。上次你分不清 C 大三和弦与 C 小三和弦的听感差别，我们先在键盘上听一听。', board: '今日乐理：大三和弦 (4+3半音) vs 小三和弦 (3+4半音) vs 大七和弦', sample: ['好，我准备好听和弦了'] },
+          { tag: '听辨提问', mode: 'ask', speech: 'C 大三和弦是 Do-Mi-Sol，只要把中间哪个音往下挪半个音，明亮的色彩就会立刻变成忧郁的小三和弦？', board: 'C (Do-E-G) -> Cm (Do-bE-G)\n核心变化音：三音 (Mi -> 降Mi)', kw: ['三音','mi','中间','降'], right: '耳朵很敏锐！决定大小调明暗色彩的灵魂就是中间那个三音！', wrong: '根音和五音都没变，是把中间的「三音 Mi」降低了半音变成降 Mi。', sample: ['把中间的三音 Mi 降低半音变成降 Mi，大三和弦就变成小三和弦'] }
+        ],
+        knowledgeBranches: [
+          { title: '和弦构成与色彩听辨', nodes: [
+            { id: 'm1', title: '大三和弦 vs 小三和弦', state: 'review', speech: '大三和弦是根音加4半音再加3半音，明亮稳定；小三和弦把三音降半音，色彩柔和忧郁。', quiz: '决定三和弦明暗色彩的是第几个音？' },
+            { id: 'm2', title: '大七和弦 (Maj7) 爵士色彩', state: 'unlearned', speech: '在大三和弦上方叠加一个大七度音（如 C-E-G-B），会带来都市爵士的漂浮感。', quiz: 'Cmaj7 比普通 C 和弦多加了哪一个音？' }
+          ]}
+        ]
+      },
+      {
+        id: 'science',
+        name: '理科 · 导数极值与力学建模',
+        modules: ['current', 'knowledgeMap', 'questions', 'notes', 'article'],
+        analogy: '导数为零只代表你走到了山路上一段水平的地方：它可能是山顶（极大值）、谷底（极小值），也可能是半山腰歇脚的水平平台（如 x³ 在 0 处的拐点）。',
+        prereq: '一阶导数几何意义：f\'(x) 表示函数图像在 x 处的切线斜率。f\'(x)>0 单调递增，f\'(x)<0 单调递减。',
+        steps: [
+          { tag: '清错题', mode: 'ask', speech: '上次做导数大题，你看到 f\'(x0)=0 就直接写它是极值点。你举个反例：f(x)=x³ 在 x=0 处导数是 0，它是极值点吗？为什么？', board: '经典反例：f(x) = x³，f\'(x) = 3x²\n在 x=0 处 f\'(0)=0，但左右两侧 f\'(x) 均大于 0', kw: ['不是','变号','同号','左右','单调'], right: '完全正确！导数为零只是必要条件，左右两侧导数必须异号变号才是极值点！', wrong: '它不是极值点！因为在 x=0 左右两侧导数都是正的，没有发生正负变号。', sample: ['不是极值点，因为 x=0 左右两侧导数都是正数，没有发生正负变号'] }
+        ],
+        knowledgeBranches: [
+          { title: '导数与函数单调性极值', nodes: [
+            { id: 's1', title: '极值点充要条件（导数变号）', state: 'review', speech: 'f\'(x0)=0 只是可导函数取极值的必要非充分条件，关键看左右导数是否变号。', quiz: '为什么 f(x)=x³ 在 x=0 处导数为 0 却不是极值点？' }
+          ]}
+        ]
+      },
+      {
+        id: 'law',
+        name: '文科 · 民法典善意取得与案例精析',
+        modules: ['current', 'knowledgeMap', 'questions', 'article', 'notes'],
+        analogy: '善意取得就像你在正规二手店按市场价买了一块表并戴回了家，结果店主其实是借朋友的表偷卖的。法律为了保护正常交易安全，让你合法拿到表的所有权，原主只能找偷卖的朋友赔钱。',
+        prereq: '无权处分：行为人没有所有权或处分权，却以自己名义把别人的东西卖给第三人。',
+        steps: [
+          { tag: '案例抽查', mode: 'ask', speech: '甲把名表借给乙戴，乙偷偷按市场价卖给不知情的丙并已经交付。甲能直接找丙把表要回来吗？《民法典》第311条善意取得要满足哪三个条件？', board: '《民法典》第311条 善意取得三要件：\n1. 受让人受让时为善意（不知情且无重大过失）\n2. 以合理的价格转让\n3. 动产已交付 / 不动产已登记', kw: ['善意','合理价格','交付','不能'], right: '法条要件背得非常扎实！善意、合理价格、已完成交付，三者齐备丙取得所有权！', wrong: '甲不能要回！因为丙满足「受让时善意、价格合理、已完成交付」三大要件。', sample: ['不能要回，因为丙满足受让时不知情善意、合理市场价格、且已完成动产交付'] }
+        ],
+        knowledgeBranches: [
+          { title: '物权变动与善意取得制度', nodes: [
+            { id: 'l1', title: '《民法典》第311条三要件', state: 'review', speech: '受让人善意、合理价格转让、已完成交付或登记，三要件缺一不可。', quiz: '如果丙只花了100块钱买下价值5万的名表，还能构成善意取得吗？' }
+          ]}
+        ]
+      }
+    ];
+
+    let currentCourseIdx = 0;
+    let stepIdx = 0;
+    let activeTab = 'current';
+    let selectedNode = null;
+    let voiceMode = 'auto';
+    let isSpeaking = false;
+    let isListening = false;
+    let currentAudio = null;
+    let metroTimer = null;
+    let metroBpm = 88;
+    let audioCtx = null;
+
+    function curCourse() { return COURSES[currentCourseIdx]; }
+    function curStep() { return curCourse().steps[stepIdx] || curCourse().steps[0]; }
+
+    function init() {
+      renderCourseSelect();
+      selectCourse(COURSES[0].id);
+      initOrbAnimation();
+    }
+
+    function renderCourseSelect() {
+      const sel = document.getElementById('courseSelect');
+      sel.innerHTML = COURSES.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+      sel.value = curCourse().id;
+    }
+
+    function selectCourse(courseId) {
+      const idx = COURSES.findIndex(c => c.id === courseId);
+      if (idx >= 0) currentCourseIdx = idx;
+      stepIdx = 0;
+      const c = curCourse();
+      document.getElementById('courseTitle').textContent = c.name;
+      if (!c.modules.includes(activeTab)) activeTab = c.modules[0];
+      selectedNode = (c.knowledgeBranches[0] && c.knowledgeBranches[0].nodes[0]) || null;
+      renderTabs();
+      renderWorkspace();
+      updateBottomDock();
+    }
+
+    function renderTabs() {
+      const c = curCourse();
+      const wrap = document.getElementById('moduleTabs');
+      wrap.innerHTML = c.modules.map(mId => {
+        const def = ALL_MODULES.find(x => x.id === mId) || { id: mId, label: mId };
+        return `<button class="tab ${activeTab === mId ? 'active' : ''}" onclick="switchTab('${mId}')">${def.label}</button>`;
+      }).join('');
+    }
+
+    function switchTab(tabId) {
+      activeTab = tabId;
+      renderTabs();
+      renderWorkspace();
+    }
+
+    function renderWorkspace() {
+      const c = curCourse();
+      const s = curStep();
+      document.getElementById('stepTag').textContent = s.tag;
+      document.getElementById('stepCounter').textContent = `0${stepIdx + 1} / 0${c.steps.length}`;
+      document.getElementById('progressFill').style.width = `${((stepIdx + 1) / c.steps.length) * 100}%`;
+
+      const box = document.getElementById('panelContainer');
+      if (activeTab === 'current') {
+        box.innerHTML = `
+          <div class="card accent">
+            <div class="card-head">
+              <span class="card-label">当前一对一环节 · ${s.tag}</span>
+              <span class="badge">${s.mode === 'ask' ? '等待你语音回答' : '老师精讲中'}</span>
+            </div>
+            <p class="prompt-title">${s.speech}</p>
+            <div class="callout">每次只讲透一个因果链，说完立即交还话筒给你。</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-label">实时同步板书</span><span class="badge blue">随语音推进</span></div>
+            <div class="board-box">${s.board}</div>
+          </div>
+        `;
+      } else if (activeTab === 'knowledgeMap') {
+        const branchesHtml = c.knowledgeBranches.map(b => `
+          <div class="km-branch">
+            <div style="font-size:12.5px;font-weight:700">${b.title}</div>
+            <div class="km-node-grid">
+              ${b.nodes.map(n => `
+                <button class="km-node ${selectedNode && selectedNode.id === n.id ? 'selected' : ''}" onclick="pickNode('${n.id}')">
+                  <span class="${n.state === 'mastered' ? 'dot-mastered' : n.state === 'review' ? 'dot-review' : 'dot-unlearned'}"></span>
+                  <span>${n.title}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `).join('');
+        const n = selectedNode || c.knowledgeBranches[0].nodes[0];
+        box.innerHTML = `
+          <div class="card accent">
+            <div class="card-head">
+              <span class="card-label">可视化知识点梳理导图（支持导入本地资料自动生成）</span>
+              <button class="new-course-btn" onclick="document.getElementById('fileInput').click()">＋ 导入资料生成节点</button>
+            </div>
+            <div class="km-layout">
+              <div>${branchesHtml}</div>
+              <div class="card" style="margin:0;background:#FAFAFA">
+                <div class="card-head">
+                  <span class="card-label">选中考点详情</span>
+                  <span class="badge ${n.state === 'mastered' ? '' : 'amber'}">${n.state === 'mastered' ? '已掌握' : n.state === 'review' ? '待清错题' : '未学'}</span>
+                </div>
+                <h3 style="margin:4px 0 8px;font-size:15px">${n.title}</h3>
+                <p style="font-size:12.5px;color:var(--ink-secondary);line-height:1.6">${n.speech}</p>
+                <div class="board-box" style="margin:10px 0">🎯 抽查问题：${n.quiz}</div>
+                <div style="display:flex;gap:8px">
+                  <button class="module-mgr-btn" style="background:#18181B;color:#fff" onclick="speakText('${n.speech.replace(/'/g,"")}')">🎧 让老师讲透这一点</button>
+                  <button class="module-mgr-btn" onclick="quizNode('${n.id}')">🎯 语音抽查这一题</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (activeTab === 'vocabTest') {
+        const list = c.vocab || [
+          { word: 'idempotent', phonetic: '/ˌaɪdɛmˈpoʊtənt/', pos: 'adj. 幂等的', root: 'idem (相同) + potent (力量)', example: 'DELETE cache key is an idempotent operation.' }
+        ];
+        box.innerHTML = list.map(v => `
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <span style="font-size:18px;font-weight:700">${v.word}</span>
+                <span style="font-family:var(--mono);font-size:12px;color:var(--ink-secondary);margin-left:8px">${v.phonetic}</span>
+              </div>
+              <span class="badge blue">${v.root}</span>
+            </div>
+            <div style="font-size:13px;font-weight:600;margin-bottom:6px">${v.pos}</div>
+            <div class="board-box">${v.example}</div>
+            <div style="margin-top:10px;display:flex;gap:8px">
+              <button class="module-mgr-btn" onclick="speakText('${v.word}. ${v.example}')">🔊 老师发音示范</button>
+              <button class="module-mgr-btn" onclick="speakText('请用你自己的话解释 ${v.word} 的核心含义和语境用法。')">🎙 语音抽查词义</button>
+            </div>
+          </div>
+        `).join('');
+      } else if (activeTab === 'englishReading') {
+        const paras = c.passage || [
+          { en: 'Rarely do transformative breakthroughs emerge in complete isolation.', zh: '颠覆性突破极少在完全孤立的状态下诞生。', note: 'Rarely 置首触发部分倒装。' }
+        ];
+        box.innerHTML = paras.map((p, idx) => `
+          <div class="card">
+            <div class="card-head"><span class="card-label">Paragraph 0${idx+1} · 点击带读与语法拆解</span><span class="badge purple">外刊双语精读</span></div>
+            <p style="font-size:15px;font-weight:600;line-height:1.65;margin:0 0 8px">${p.en}</p>
+            <p style="font-size:13px;color:var(--ink-secondary);margin:0 0 8px">${p.zh}</p>
+            <div class="callout">${p.note}</div>
+            <div style="margin-top:10px;display:flex;gap:8px">
+              <button class="module-mgr-btn" style="background:#18181B;color:#fff" onclick="speakText('${p.en.replace(/'/g,"")} 这句话的语法重点是：${p.note.replace(/'/g,"")}')">🎧 老师带读并拆解长难句</button>
+            </div>
+          </div>
+        `).join('');
+      } else if (activeTab === 'musicTheory') {
+        const notes = [
+          { n: 'C4', f: 261.63, b: false }, { n: 'C#', f: 277.18, b: true },
+          { n: 'D4', f: 293.66, b: false }, { n: 'D#', f: 311.13, b: true },
+          { n: 'E4', f: 329.63, b: false }, { n: 'F4', f: 349.23, b: false },
+          { n: 'F#', f: 369.99, b: true }, { n: 'G4', f: 392.00, b: false },
+          { n: 'G#', f: 415.30, b: true }, { n: 'A4', f: 440.00, b: false },
+          { n: 'A#', f: 466.16, b: true }, { n: 'B4', f: 493.88, b: false },
+          { n: 'C5', f: 523.25, b: false }
+        ];
+        box.innerHTML = `
+          <div class="card accent">
+            <div class="card-head"><span class="card-label">互动泛音钢琴键盘（WebAudio 实时合成）</span><span class="badge">点击琴键或和弦试听</span></div>
+            <div class="piano">
+              ${notes.map(k => `<button class="piano-key ${k.b ? 'black' : ''}" onclick="playTone([${k.f}], 0.65)">${k.n}</button>`).join('')}
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+              <button class="module-mgr-btn" onclick="playChordAndExplain([261.63,329.63,392.00],'C大三和弦 Do-Mi-Sol，色彩明亮稳定')">🎹 C 大三和弦 (明亮)</button>
+              <button class="module-mgr-btn" onclick="playChordAndExplain([261.63,311.13,392.00],'C小三和弦 Do-降Mi-Sol，三音降低半音后立刻变得柔和忧郁')">🎹 Cm 小三和弦 (忧郁)</button>
+              <button class="module-mgr-btn" onclick="playChordAndExplain([261.63,329.63,392.00,493.88],'Cmaj7 大七和弦，加入七音 B4 后呈现都市爵士的悬浮感')">🎹 Cmaj7 大七和弦 (爵士)</button>
+            </div>
+          </div>
+        `;
+      } else if (activeTab === 'songPractice') {
+        box.innerHTML = `
+          <div class="card accent">
+            <div class="card-head"><span class="card-label">节拍器与视唱练耳跟练舱</span><span class="badge">${metroBpm} BPM</span></div>
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+              <input type="range" min="60" max="132" value="${metroBpm}" oninput="metroBpm=this.value;renderWorkspace()" />
+              <button class="module-mgr-btn" onclick="toggleMetronome()">${metroTimer ? '⏹ 停止节拍器' : '▶ 启动节拍器'}</button>
+              <button class="module-mgr-btn" style="background:#18181B;color:#fff" onclick="playMelodyDemo()">🎵 播放标准旋律示范 (1-2-3-5-6-5)</button>
+            </div>
+            <div class="board-box">视唱乐句：| 1  2  3  5 | 6  5  3  - |\n换气要点：第 1 小节末尾托住气息，唱到高音 La(6) 时保持喉头稳定。</div>
+          </div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div class="card">
+            <div class="card-head"><span class="card-label">实时同步板书与 R5 验真台</span><span class="badge blue">Predict-Then-Verify</span></div>
+            <div class="board-box">${s.board}</div>
+            <div style="margin-top:12px;display:flex;gap:8px">
+              <button class="module-mgr-btn" style="background:#18181B;color:#fff" onclick="speakText('验真核对完成！对比你刚才的预测，因果链完全闭环。')">▶ 运行 R5 验真核对</button>
+              <button class="module-mgr-btn" onclick="exportReport()">📝 导出今日 Markdown 学习档案</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function updateBottomDock() {
+      const s = curStep();
+      const chips = document.getElementById('simChips');
+      chips.innerHTML = (s.sample || ['我理解了，请继续']).map(txt =>
+        `<button class="sim-chip" onclick="submitVoiceAnswer('${txt}')">🎙 "${txt}"</button>`
+      ).join('');
+    }
+
+    async function speakText(text, onDone) {
+      if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+      window.speechSynthesis && window.speechSynthesis.cancel();
+      isSpeaking = true;
+      updateStageState('speaking', '老师正在讲解 · Breeze MLX', text);
+
+      try {
+        const res = await fetch('http://127.0.0.1:8080/v1/audio/speech', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'breeze-tts-2-mlx-8bit', input: text, response_format: 'wav' })
+        });
+        if (!res.ok) throw new Error('Breeze offline');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        currentAudio = new Audio(url);
+        currentAudio.onended = () => {
+          isSpeaking = false;
+          updateStageState('idle', '讲解完毕 · 轮到你语音回应', text);
+          if (onDone) onDone();
+        };
+        await currentAudio.play();
+      } catch (e) {
+        if ('speechSynthesis' in window) {
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = 'zh-CN';
+          u.rate = 1.02;
+          u.onend = () => {
+            isSpeaking = false;
+            updateStageState('idle', '讲解完毕 · 轮到你语音回应', text);
+            if (onDone) onDone();
+          };
+          window.speechSynthesis.speak(u);
+        } else {
+          isSpeaking = false;
+          if (onDone) onDone();
+        }
+      }
+    }
+
+    function mainAction() {
+      const s = curStep();
+      speakText(s.speech, () => {
+        if (s.mode === 'ask' && voiceMode === 'auto') {
+          startBrowserSpeechRecognition();
+        }
+      });
+    }
+
+    function submitVoiceAnswer(ans) {
+      const s = curStep();
+      const kw = s.kw || [];
+      const ok = kw.length === 0 || kw.some(k => ans.toLowerCase().includes(k.toLowerCase()));
+      const reply = ok ? (s.right || '回答非常准确，我们继续下一步！') : (s.wrong || '方向接近了，再注意一下核心因果关系。');
+      speakText(reply, () => {
+        if (stepIdx < curCourse().steps.length - 1) {
+          stepIdx++;
+          renderWorkspace();
+          updateBottomDock();
+        }
+      });
+    }
+
+    function submitTextAnswer() {
+      const inp = document.getElementById('textAnswerInput');
+      if (!inp.value.trim()) return;
+      const val = inp.value.trim();
+      inp.value = '';
+      submitVoiceAnswer(val);
+    }
+
+    function startBrowserSpeechRecognition() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const cap = document.getElementById('voiceCapsule');
+      const lbl = document.getElementById('voiceStatusLabel');
+      cap.classList.add('listening');
+      updateStageState('listening', '正在倾听你的语音回答…', '请直接对着麦克风说出你的思路');
+      if (!SR) {
+        lbl.textContent = '🎙 正在倾听（也可直接点右侧模拟语音胶囊回答）';
+        return;
+      }
+      const rec = new SR();
+      rec.lang = curCourse().id === 'english' ? 'en-US' : 'zh-CN';
+      rec.onresult = (e) => {
+        const transcript = e.results[0][0].transcript;
+        cap.classList.remove('listening');
+        lbl.textContent = `🎙 识别到：「${transcript}」`;
+        submitVoiceAnswer(transcript);
+      };
+      rec.onerror = () => { cap.classList.remove('listening'); };
+      rec.start();
+    }
+
+    function toggleVoiceCapture() { startBrowserSpeechRecognition(); }
+    function explainAnalogy() { speakText('没听懂没关系，我们换个生活中的画面：' + curCourse().analogy); }
+    function triggerPrereq() { speakText('我们先花两分钟补一下底层前置概念：' + curCourse().prereq); }
+    function startFeynman() { speakText('好，现在换你当老师！把刚才这一个点的核心因果链用你自己的大白话讲给我听。', () => startBrowserSpeechRecognition()); }
+
+    function pickNode(nodeId) {
+      for (const b of curCourse().knowledgeBranches) {
+        const found = b.nodes.find(n => n.id === nodeId);
+        if (found) { selectedNode = found; break; }
+      }
+      renderWorkspace();
+    }
+
+    function quizNode(nodeId) {
+      pickNode(nodeId);
+      if (!selectedNode) return;
+      speakText(selectedNode.quiz, () => {
+        selectedNode.state = 'mastered';
+        renderWorkspace();
+      });
+    }
+
+    function playTone(freqs, dur) {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = audioCtx.currentTime;
+      freqs.forEach(f => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = f;
+        gain.gain.setValueAtTime(0.18 / freqs.length, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      });
+    }
+
+    function playChordAndExplain(freqs, text) {
+      playTone(freqs, 1.2);
+      speakText(text);
+    }
+
+    function toggleMetronome() {
+      if (metroTimer) {
+        clearInterval(metroTimer);
+        metroTimer = null;
+      } else {
+        playTone([880], 0.06);
+        metroTimer = setInterval(() => playTone([660], 0.06), (60 / metroBpm) * 1000);
+      }
+      renderWorkspace();
+    }
+
+    function playMelodyDemo() {
+      const seq = [261.63, 293.66, 329.63, 392.00, 440.00, 392.00];
+      seq.forEach((f, i) => setTimeout(() => playTone([f], 0.42), i * 450));
+    }
+
+    function openModuleModal() {
+      const c = curCourse();
+      const box = document.getElementById('moduleCheckboxes');
+      box.innerHTML = ALL_MODULES.map(m => `
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:6px;border:1px solid var(--line);border-radius:8px">
+          <input type="checkbox" ${c.modules.includes(m.id) ? 'checked' : ''} onchange="toggleCourseModule('${m.id}', this.checked)" />
+          <span>${m.label}</span>
+        </label>
+      `).join('');
+      document.getElementById('moduleModal').classList.add('open');
+    }
+    function closeModuleModal() { document.getElementById('moduleModal').classList.remove('open'); }
+
+    function toggleCourseModule(mId, checked) {
+      const c = curCourse();
+      if (checked && !c.modules.includes(mId)) c.modules.push(mId);
+      if (!checked && c.modules.length > 1) c.modules = c.modules.filter(x => x !== mId);
+      if (!c.modules.includes(activeTab)) activeTab = c.modules[0];
+      renderTabs();
+      renderWorkspace();
+    }
+
+    function openNewCourseModal() { document.getElementById('newCourseModal').classList.add('open'); }
+    function closeNewCourseModal() { document.getElementById('newCourseModal').classList.remove('open'); }
+    function fillPreset(name, topics) {
+      document.getElementById('newCourseName').value = name;
+      document.getElementById('newCourseTopics').value = topics;
+    }
+
+    function createCustomCourse() {
+      const name = document.getElementById('newCourseName').value.trim() || '自定义学科 · 核心考点精讲';
+      const rawTopics = document.getElementById('newCourseTopics').value.trim() || '核心概念A、核心概念B、综合应用';
+      const parts = rawTopics.split(/[、，,]/).map(s => s.trim()).filter(Boolean);
+      const id = 'custom_' + Date.now();
+      COURSES.push({
+        id,
+        name,
+        modules: ['current', 'knowledgeMap', 'questions', 'notes', 'files'],
+        analogy: `把「${name}」想象成拆解一台精密钟表，先抓核心动力齿轮（${parts[0] || '核心概念'}），再看传动链条。`,
+        prereq: `${parts[0] || '基础定义'}：理解这一学科最底层的第一性原理与边界条件。`,
+        steps: parts.map((p, i) => ({
+          tag: `考点 ${i+1}`,
+          mode: 'ask',
+          speech: `我们来攻克「${p}」。请先用你自己的大白话讲讲，它的触发条件和最终结论分别是什么？`,
+          board: `核心考点 ${i+1}：${p}\n要求：讲出因果链而非死记硬背`,
+          kw: [],
+          sample: [`${p}的核心在于先明确前提条件，再推导必然结果`]
+        })),
+        knowledgeBranches: [{
+          title: '核心考点导图分支',
+          nodes: parts.map((p, i) => ({
+            id: `${id}_${i}`,
+            title: p,
+            state: 'review',
+            speech: `关于「${p}」，核心要抓住它的前提条件与因果传导链。`,
+            quiz: `请用一句话复述「${p}」的核心机制。`
+          }))
+        }]
+      });
+      closeNewCourseModal();
+      renderCourseSelect();
+      selectCourse(id);
+    }
+
+    function handleFileUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const lines = String(reader.result).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const headings = lines.filter(l => l.startsWith('#') || l.length < 28).slice(0, 4);
+        const nodes = (headings.length ? headings : ['导入资料核心概念 1', '导入资料核心概念 2']).map((h, i) => ({
+          id: 'imp_' + Date.now() + '_' + i,
+          title: h.replace(/^#+\s*/, '').slice(0, 22),
+          state: 'unlearned',
+          speech: `这是从资料《${file.name}》中自动梳理出的知识点：${h.replace(/^#+\s*/, '')}。`,
+          quiz: `结合刚导入的《${file.name}》，请用自己的话复述「${h.replace(/^#+\s*/, '')}」的要点。`
+        }));
+        curCourse().knowledgeBranches.push({ title: `📄 导入资料：${file.name}`, nodes });
+        selectedNode = nodes[0];
+        switchTab('knowledgeMap');
+      };
+      reader.readAsText(file);
+    }
+
+    function exportReport() {
+      const c = curCourse();
+      const md = `# 同桌老师 · 一对一学习档案\n\n- **课程**：${c.name}\n- **完成进度**：${stepIdx + 1} / ${c.steps.length}\n- **教学模式**：R1–R7 语音一对一苏格拉底状态机\n`;
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${c.name}-学习档案.md`;
+      a.click();
+    }
+
+    function toggleTypeDrawer() { document.getElementById('typeDrawer').classList.toggle('open'); }
+    function changeVoiceMode(v) { voiceMode = v; }
+    function resetCourse() { stepIdx = 0; renderWorkspace(); updateBottomDock(); }
+
+    function updateStageState(mode, badgeText, captionText) {
+      const dot = document.getElementById('stateDot');
+      dot.className = 'state-dot ' + (mode === 'speaking' ? 'speaking' : mode === 'listening' ? 'listening' : '');
+      document.getElementById('stateText').textContent = badgeText;
+      if (captionText) document.getElementById('liveCaption').textContent = captionText;
+    }
+
+    function initOrbAnimation() {
+      const canvas = document.getElementById('orb');
+      const ctx = canvas.getContext('2d');
+      let t = 0;
+      function draw() {
+        t += isSpeaking ? 0.08 : isListening ? 0.06 : 0.025;
+        ctx.clearRect(0, 0, 480, 480);
+        const pulse = isSpeaking ? Math.sin(t * 2.2) * 14 : isListening ? Math.sin(t * 1.8) * 10 : Math.sin(t) * 4;
+        const r = 138 + pulse;
+        const grad = ctx.createRadialGradient(200, 185, 20, 240, 240, r + 30);
+        if (isSpeaking) {
+          grad.addColorStop(0, '#6EE7B7');
+          grad.addColorStop(0.55, '#10A37F');
+          grad.addColorStop(1, '#064E3B');
+        } else if (isListening) {
+          grad.addColorStop(0, '#FDE68A');
+          grad.addColorStop(0.55, '#D97706');
+          grad.addColorStop(1, '#78350F');
+        } else {
+          grad.addColorStop(0, '#A5B4FC');
+          grad.addColorStop(0.55, '#4F46E5');
+          grad.addColorStop(1, '#1E1B4B');
+        }
+        ctx.beginPath();
+        ctx.arc(240, 240, r, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        requestAnimationFrame(draw);
+      }
+      draw();
+    }
+
+    init();
+  </script>
+</body>
+</html>

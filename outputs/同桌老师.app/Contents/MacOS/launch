@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+RESOURCES="$ROOT/Contents/Resources"
+APP_SUPPORT="$HOME/Library/Application Support/同桌老师"
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PROFILE="$APP_SUPPORT/ChromeProfile"
+PAGE="file://$RESOURCES/app/index.html"
+
+mkdir -p "$APP_SUPPORT" "$PROFILE"
+
+if [ ! -x "$CHROME" ]; then
+  osascript -e 'display alert "需要 Google Chrome" message "桌面版使用 Chrome 的应用窗口模式；请安装 Chrome 后重新打开。"' >/dev/null 2>&1 || true
+  exit 1
+fi
+
+"$CHROME" \
+  --app="$PAGE" \
+  --user-data-dir="$PROFILE" \
+  --no-first-run \
+  --no-default-browser-check \
+  --disable-features=TranslateUI \
+  --window-size=1440,900 \
+  --window-position=120,80 \
+  --allow-file-access-from-files \
+  >/dev/null 2>&1 &
