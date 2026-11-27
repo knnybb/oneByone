@@ -1,5 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
 
 # Source code language statistics (GitHub Linguist)
 work/TutorVoiceNative/**/*.swift linguist-language=Swift

@@ -6,10 +6,10 @@
 
 **通用一对一沉浸式语音学习平台 · Voice-First 1-on-1 Guarded AI Tutor**
 
-[![Platform](https://img.shields.io/badge/Platform-macOS_13%2B_%7C_Web-18181B?style=flat-square&logo=apple)](#)
+[![Platform](https://img.shields.io/badge/Platform-macOS_13%2B_%7C_Windows_(Web)-18181B?style=flat-square&logo=apple)](#)
 [![Swift](https://img.shields.io/badge/Swift_5.9%2B-SwiftUI_Native-F05138?style=flat-square&logo=swift)](#)
 [![Backend](https://img.shields.io/badge/Agent_Backend-Python_3.9%2B_Stdlib-3776AB?style=flat-square&logo=python)](#)
-[![Voice Engine](https://img.shields.io/badge/TTS-Breeze--TTS--2--MLX--8bit_(Local)-10A37F?style=flat-square)](#)
+[![Voice Engine](https://img.shields.io/badge/TTS-Breeze--TTS--2_(MLX_%2F_Win_GGUF)-10A37F?style=flat-square)](#)
 [![ASR](https://img.shields.io/badge/ASR-Apple_Speech_%7C_Web_Speech-2563EB?style=flat-square)](#)
 [![Course Pack](https://img.shields.io/badge/Protocol-.tutorcourse.json-7C3AED?style=flat-square)](#)
 [![License](https://img.shields.io/badge/License-MIT-D97706?style=flat-square)](LICENSE)
@@ -19,7 +19,8 @@
 [设计原点](outputs/01-产品蓝图-语音一对一家教.md) ·
 [产品与技术规划](outputs/11-通用一对一AI私教平台-产品与技术规划书.md) ·
 [Agent 化实施计划](outputs/12-专项教学Agent化实施计划书.md) ·
-[本机语音部署](outputs/08-Breeze-MLX本机语音说明.md) ·
+[本机语音部署 (Mac)](outputs/08-Breeze-MLX本机语音说明.md) ·
+[本机语音部署 (Windows)](outputs/13-Breeze-Windows本机语音说明.md) ·
 [开源与商业化白皮书](outputs/09-通用沉浸式学习平台-开源与商业化白皮书.md) ·
 [GitHub 竞品调研](outputs/10-竞品调研-GitHub开源生态对照.md) ·
 [更新日志](CHANGELOG.md) ·
@@ -68,7 +69,7 @@
 +---------------------------------------------------------------------------------------+
 |  ⚡ 多模型网关与离线语音引擎层 (支持纯离线免 Key，也可一键接入主流云端/本地大模型)    |
 |  - LLM 网关：DeepSeek / Claude / 智谱 GLM / 通义千问 / Kimi / OpenAI / Gemini / Ollama|
-|  - 语音合成：Breeze-TTS-2-mlx-8bit (Apple Silicon MLX, 127.0.0.1:8080, 24kHz WAV/PCM) |
+|  - 语音合成：Breeze-TTS-2-mlx-8bit (Mac MLX) / Breeze-TTS-2.cpp (Win Vulkan/CPU GGUF)|
 |  - 语音识别：Apple Speech SFSpeechRecognizer (中/英自动切换) + Web Speech API         |
 +---------------------------------------------------------------------------------------+
 ```
@@ -110,7 +111,8 @@
 ## 🚀 快速开始 (Quick Start)
 
 ### 环境要求
-- **macOS 原生版**：macOS 13.0+（Apple Silicon 推荐；使用本机 Breeze MLX 神经语音需 Apple Silicon）
+- **macOS 原生版**：macOS 13.0+（Apple Silicon 推荐；运行 Breeze MLX 需 Apple Silicon）
+- **Windows 端（Web 桌面窗口 + 本地语音）**：Windows 10/11 + Edge 或 Chrome（运行 Breeze-TTS-2 建议使用支持 Vulkan 且显存 ≥ 4 GB 的显卡，无独立显卡可自动或 `--cpu` 回退至 AVX2 CPU）
 - **后端服务 (`TutorBackend`)**：Python 3.9+（仅依赖标准库，无需 `pip install`）
 - **源码编译 / 运行 Swift 测试**：Xcode 15+ / Swift 5.9+ 命令行工具
 
@@ -125,14 +127,19 @@ open "outputs/同桌老师原生版.app"
 ```
 > 打开原生应用后，如需使用托管 `8787` 后端，应用会自动按需拉起内嵌的 `TutorBackend/server.py`（自动注入一次性会话 Token）；若本机已安装 Breeze MLX 权重，也会自动检测并按需拉起 `8080` 离线语音服务。不填写任何云端 API Key 也可直接用离线脚本大脑 + 系统语音开课。
 
-### 方式二：运行 Web 版（单页离线版 / 联机 SSE 版）
+### 方式二：运行 Web 版（macOS / Windows 通用）
 ```bash
-# 离线单页体验（或 Chrome 独立窗口包装器）
+# macOS：离线单页体验（或 Chrome 独立窗口包装器）
 open "outputs/02-语音家教体验小样.html"
 # 或
 open "outputs/同桌老师.app"
 ```
-如需在 Web 版中使用 `8787` SSE 流式后端与 `/v1/state/sync` 档案同步，请先按「方式三」启动本地后端，然后直接用浏览器访问 `http://127.0.0.1:8787/`。
+**Windows 一键启动桌面应用窗口**：
+```powershell
+# 自动按需拉起 Breeze-TTS-2 (8080) + TutorBackend (8787)，并以 Edge/Chrome 独立应用窗口打开
+work\BreezeWin\start_tutor_win.bat
+```
+如需手动在浏览器中使用 `8787` SSE 流式后端与 `/v1/state/sync` 档案同步，请先按「方式三」启动本地后端，然后访问 `http://127.0.0.1:8787/`。
 
 ### 方式三：独立启动本地 `TutorBackend` 服务（Port `8787`）
 `TutorBackend` 默认开启鉴权保护：当未配置 `TUTOR_SESSION_TOKEN` 时，手动调试需显式设置 `TUTOR_ALLOW_DEV_ANON=1` 才放行 `/v1/*` 接口。
@@ -171,9 +178,10 @@ python3 work/TutorBackend/server.py
 
 </details>
 
-### 方式四：安装并启动本机 Breeze MLX 离线神经语音（Port `8080`，可选）
-项目默认优先连接 `http://127.0.0.1:8080/v1/audio/speech` 的 `mlx-community/Breeze-TTS-2-mlx-8bit` 引擎（未启动时自动回退 macOS 系统语音，不影响核心教学）。
+### 方式四：安装并启动本机 Breeze-TTS-2 离线神经语音（Port `8080`，Mac / Windows 均支持）
+项目默认优先连接 `http://127.0.0.1:8080/v1/audio/speech`（未启动时自动回退系统/浏览器语音，不影响核心教学）。
 
+#### macOS (Apple Silicon · `Breeze-TTS-2-mlx-8bit`)
 1. **一键下载或导入 8-bit 语音模型权重**（也可直接在原生客户端「设置」中图形化下载）：
 ```bash
 # 默认从 HF-Mirror 国内镜像断点续传下载
@@ -188,7 +196,19 @@ bash work/BreezeMLX/download_model.sh --source huggingface
 bash work/BreezeMLX/start.command
 # 或后台静默启动：bash work/BreezeMLX/start.sh
 ```
-完整环境搭建与排障说明见 [`outputs/08-Breeze-MLX本机语音说明.md`](outputs/08-Breeze-MLX本机语音说明.md)。
+完整部署与排障见 [`outputs/08-Breeze-MLX本机语音说明.md`](outputs/08-Breeze-MLX本机语音说明.md)。
+
+#### Windows (Vulkan GPU / CPU · `Breeze-TTS-2.cpp` GGUF)
+Windows 通过 [`HoppouAI/Breeze-TTS-2.cpp`](https://github.com/HoppouAI/Breeze-TTS-2.cpp) 运行 GGUF 量化权重（与 Mac 版共享完全相同的 `8080` 流式 PCM 接口，因单文件 2.5–3.6 GB 超过 GitHub 100 MB 限制，通过脚本一键安装并自动忽略出 Git）：
+```powershell
+# 1. 一键下载 Windows Vulkan 运行时 (breeze-server.exe) 与 q8_0 权重（可选 -Variant q4_k 轻量版）
+work\BreezeWin\download_model.bat
+# 或 PowerShell：powershell -ExecutionPolicy Bypass -File work\BreezeWin\download_model.ps1 -Variant q4_k
+
+# 2. 单独启动 Windows 语音服务（或直接用 work\BreezeWin\start_tutor_win.bat 一键全启动）
+work\BreezeWin\start.bat
+```
+完整部署、量化版本对比与离线导入见 [`outputs/13-Breeze-Windows本机语音说明.md`](outputs/13-Breeze-Windows本机语音说明.md)。
 
 ---
 
@@ -250,12 +270,18 @@ oneByone/
 │   │   ├── cassettes/                                   # 离线多轮对话与流式响应回放夹具
 │   │   ├── run_eval.py                                  # 隔离目录的离线回归评测脚本
 │   │   ├── test_server.py                               # 后端安全、状态机与契约单测
+│   │   ├── test_breeze_win.py                           # Windows Breeze-TTS-2 启动器与脚本单测
 │   │   └── test_web_ui.py                               # Web 单页 JS 逻辑 Node 沙盒门禁测试
-│   └── BreezeMLX/
-│       ├── bin/launch_server.py                         # 本机 Breeze-TTS-2 MLX 动态快照解析启动器
-│       ├── download_model.sh                            # 一键镜像下载与离线权重导入脚本
-│       ├── start.sh                                     # 命令行后台启动脚本
-│       └── start.command                                # 双击启动脚本
+│   ├── BreezeMLX/
+│   │   ├── bin/launch_server.py                         # macOS Breeze-TTS-2 MLX 动态快照解析启动器
+│   │   ├── download_model.sh                            # macOS 一键镜像下载与离线权重导入脚本
+│   │   ├── start.sh                                     # 命令行后台启动脚本
+│   │   └── start.command                                # 双击启动脚本
+│   └── BreezeWin/
+│       ├── bin/launch_server.py                         # Windows Breeze-TTS-2.cpp 路径解析与启动器
+│       ├── download_model.ps1 / .bat                    # Windows 运行时与 GGUF 权重一键下载/导入脚本
+│       ├── start.ps1 / .bat                             # Windows 语音服务后台启动脚本
+│       └── start_tutor_win.ps1 / .bat                   # Windows 一键启动 (8080 语音 + 8787 后端 + 独立窗口)
 └── outputs/
     ├── 同桌老师原生版.app                                # 开箱即用的 macOS 原生桌面应用
     ├── 02-语音家教体验小样.html                           # 多学科通用平台 Web 单页版
@@ -263,11 +289,12 @@ oneByone/
     ├── 示例课程包-高三地理大气环流.tutorcourse.json       # 可直接导入测试的标准课程包样例
     ├── Breeze-MLX-中文试听.wav                           # Breeze MLX 本机合成家教语音试听样本
     ├── 01-产品蓝图-语音一对一家教.md                      # 从 hm-dianping 提炼的 R1–R7 教学状态机蓝图
-    ├── 08-Breeze-MLX本机语音说明.md                       # 本机 8-bit MLX 语音部署与接口说明
+    ├── 08-Breeze-MLX本机语音说明.md                       # macOS 8-bit MLX 语音部署与接口说明
     ├── 09-通用沉浸式学习平台-开源与商业化白皮书.md         # Open-Core 开源社区与商业化路线图
     ├── 10-竞品调研-GitHub开源生态对照.md                  # GitHub 同类开源项目横向对比报告
     ├── 11-通用一对一AI私教平台-产品与技术规划书.md        # 商业级产品定义与多 Agent 架构总览
-    └── 12-专项教学Agent化实施计划书.md                   # Guarded Education Agent 化改造实施计划
+    ├── 12-专项教学Agent化实施计划书.md                   # Guarded Education Agent 化改造实施计划
+    └── 13-Breeze-Windows本机语音说明.md                   # Windows Vulkan/CPU GGUF 语音部署说明
 ```
 
 ---

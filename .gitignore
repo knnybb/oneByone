@@ -26,6 +26,9 @@ DerivedData/
 # --- 3. Local AI Models, HuggingFace & MLX Caches (Multi-GB) ---
 work/BreezeMLX/cache/
 work/BreezeMLX/uv-cache/
+work/BreezeWin/cache/
+work/BreezeWin/runtime/
+work/BreezeWin/voices/
 work/gust-breeze-tts-2-mlx-server/
 work/tools/
 /models/
@@ -36,6 +39,8 @@ work/tools/
 *.pth
 *.onnx
 *.mlx
+*.exe
+*.dll
 
 # --- 4. Python / Virtual Environments ---
 .venv/

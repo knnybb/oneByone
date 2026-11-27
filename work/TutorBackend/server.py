@@ -75,6 +75,9 @@ DEFAULT_STATE_DIR = Path.home() / ".local/share/onebyone/state"
 STATE_DIR = Path(os.environ.get("TUTOR_STATE_DIR", str(DEFAULT_STATE_DIR)))
 BREEZE_MODEL_REPO = "mlx-community/Breeze-TTS-2-mlx-8bit"
 BREEZE_MODEL_REVISION = "c6e4a2ff6ab9afba68b7853de802273ffe23fb49"
+BREEZE_WIN_MODEL_REPO = "HoppouAI/Breeze-TTS-2.cpp"
+BREEZE_WIN_MODEL_REVISION = "e4fae6493ffb8bbeacc402d1b36f18dfa18fc8d5"
+BREEZE_WIN_RUNTIME_RELEASE = "https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/breeze-tts-2-v0.1.7-windows-x64-vulkan.zip"
 MODEL_STREAM_CHUNK_BYTES = 256 * 1024
 
 MAX_BODY_BYTES = 1_048_576
@@ -851,6 +854,11 @@ def _build_downloads_info() -> dict[str, Any]:
         "model_repo": BREEZE_MODEL_REPO,
         "model_revision": BREEZE_MODEL_REVISION,
         "model_size_gb": 4.3,
+        "win_tts_repo": BREEZE_WIN_MODEL_REPO,
+        "win_tts_revision": BREEZE_WIN_MODEL_REVISION,
+        "win_tts_release_url": BREEZE_WIN_RUNTIME_RELEASE,
+        "win_hf_mirror_url": f"https://hf-mirror.com/{BREEZE_WIN_MODEL_REPO}",
+        "win_huggingface_url": f"https://huggingface.co/{BREEZE_WIN_MODEL_REPO}",
     }
 
 
@@ -980,6 +988,14 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
                 self._send_file(script_path, "text/x-shellscript; charset=utf-8")
                 return
             self._send_json(404, {"error": "download_script_not_found"})
+            return
+
+        if parsed.path == "/download_model_win.ps1":
+            script_path = _repo_root() / "work/BreezeWin/download_model.ps1"
+            if script_path.is_file():
+                self._send_file(script_path, "text/plain; charset=utf-8")
+                return
+            self._send_json(404, {"error": "win_download_script_not_found"})
             return
 
         if parsed.path == "/sample-course.tutorcourse.json":
