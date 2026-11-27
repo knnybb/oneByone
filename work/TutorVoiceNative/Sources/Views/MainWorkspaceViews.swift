@@ -813,6 +813,7 @@ struct DockButton: View {
 
 struct MaterialView: View {
     @ObservedObject var teacher: Teacher
+    @State private var isBoardCollapsed: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1344,24 +1345,12 @@ struct MaterialView: View {
                     }
                 }
             } else {
-                // Active 1-on-1 Class Hero: Single cohesive stage (Teacher Speech + Dialogue on left, Chalkboard on right)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 14) {
-                        activeTeacherStageCard
-                            .frame(minWidth: 430, maxWidth: .infinity, alignment: .topLeading)
-
-                        activeChalkboardCard
-                            .frame(width: 400)
-                    }
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        activeTeacherStageCard
-                        activeChalkboardCard
-                    }
+                // Active 1-on-1 Class Hero: Full-width teaching stage first, compact chalkboard & collapsed tools below
+                VStack(alignment: .leading, spacing: 14) {
+                    activeTeacherStageCard
+                    activeChalkboardCard
+                    LiveVerificationSandboxCard(teacher: teacher)
                 }
-
-                // R5 先预测再验真（回到 .current 主课堂，不强抹黑板，支持自由预测 + 动态选项）
-                LiveVerificationSandboxCard(teacher: teacher)
             }
         }
     }
@@ -1425,16 +1414,16 @@ struct MaterialView: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
-            .padding(.horizontal, 20)
-            .frame(height: 44)
-            .background(Color(hex: 0xF8FAFC))
+            .padding(.horizontal, 24)
+            .frame(height: 40)
+            .background(Color(hex: 0xFAFBFC))
 
             Rectangle()
                 .fill(CodexTheme.border.opacity(0.65))
                 .frame(height: 1)
 
             // Main Teacher Speech & Interactive Content Hero
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 15) {
                 if !teacher.customQuestionPrompt.isEmpty {
                     let quizLabel: String = {
                         if teacher.activeNodeQuizID != nil { return "节点抽查" }
@@ -1472,9 +1461,9 @@ struct MaterialView: View {
                 }
 
                 Text(teacher.spokenText.isEmpty ? teacher.current.speech : teacher.spokenText)
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(CodexTheme.textPrimary)
-                    .lineSpacing(7)
+                    .lineSpacing(8)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !teacher.current.caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1484,7 +1473,7 @@ struct MaterialView: View {
                             .frame(width: 2.5)
                             .cornerRadius(1.5)
                         Text(teacher.current.caption)
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .lineSpacing(5)
                             .foregroundStyle(CodexTheme.textSecondary)
                     }
@@ -1506,7 +1495,8 @@ struct MaterialView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(CodexTheme.blueSoft.opacity(0.55)))
                 }
             }
-            .padding(22)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
 
             // Embedded Socratic Dialogue History (same stage container, quiet flat rows)
             if !teacher.sessionMessages.isEmpty {
@@ -1590,149 +1580,195 @@ struct MaterialView: View {
     }
 
     private var activeChalkboardCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "rectangle.on.rectangle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: 0x94A3B8))
-                Text("实时板书")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0xE2E8F0))
+        let totalLines = teacher.currentBoard.count
+        let revealedLines = min(teacher.boardRevealCount, totalLines)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isBoardCollapsed.toggle()
+                    }
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.alignleft")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(CodexTheme.accent)
+                        Text("实时板书")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(CodexTheme.textSecondary)
+
+                        if totalLines > 0 {
+                            Text("\(revealedLines)/\(totalLines)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(CodexTheme.textTertiary)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
 
                 if teacher.hiddenBoardLineCount > 0 {
-                    Text("讲解中 · 还有 \(teacher.hiddenBoardLineCount) 行待写")
+                    Text("待写 \(teacher.hiddenBoardLineCount) 行")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0x38BDF8))
+                        .foregroundStyle(CodexTheme.blue)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color(hex: 0x38BDF8).opacity(0.16)))
+                        .background(Capsule().fill(CodexTheme.blueSoft))
                 }
 
                 Spacer()
+
+                if !isBoardCollapsed && !teacher.currentBoard.isEmpty && !teacher.showBoardHistory {
+                    Text("点行可反问")
+                        .font(.system(size: 10))
+                        .foregroundStyle(CodexTheme.textTertiary)
+                }
 
                 if teacher.hiddenBoardLineCount > 0 {
                     Button(action: { teacher.revealEntireBoard() }) {
                         Text("全部展开")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: 0x94A3B8))
+                            .foregroundStyle(CodexTheme.blue)
                     }
                     .buttonStyle(.plain)
                     .help("不想等逐行揭示时，一次性展开全部推导")
                 }
 
-                Button(action: { teacher.showBoardHistory.toggle() }) {
+                Button(action: {
+                    if isBoardCollapsed { isBoardCollapsed = false }
+                    teacher.showBoardHistory.toggle()
+                }) {
                     Image(systemName: teacher.showBoardHistory ? "clock.fill" : "clock")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(teacher.showBoardHistory ? Color(hex: 0x38BDF8) : Color(hex: 0x94A3B8))
+                        .foregroundStyle(teacher.showBoardHistory ? CodexTheme.blue : CodexTheme.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help("回看本课每一步的板书记录（\(teacher.boardSnapshots.count) 步）")
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            .background(Color(hex: 0x18181B))
 
-            Divider().background(Color(hex: 0x27272A))
-
-            if teacher.showBoardHistory {
-                boardHistoryList
-            } else if teacher.currentBoard.isEmpty {
-                Text("讲解推进时，核心推导会一行一行同步写在这里。点任意一行可以说「这一步没懂」。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: 0x71717A))
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(hex: 0x111318))
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            ForEach(Array(teacher.currentBoard.enumerated()), id: \.offset) { idx, line in
-                                let isRevealed = idx < teacher.boardRevealCount
-                                BoardLineRow(
-                                    index: idx,
-                                    line: line,
-                                    isRevealed: isRevealed,
-                                    isHighlighted: teacher.isBoardLineHighlighted(idx),
-                                    isStruck: teacher.isBoardLineStruck(idx),
-                                    emphasisTerms: teacher.boardEmphasisTerms,
-                                    onAskStep: { teacher.askAboutBoardLine(idx) }
-                                )
-                                .id(idx)
-                            }
-
-                            if teacher.hiddenBoardLineCount > 0 {
-                                HStack(spacing: 6) {
-                                    ProgressView().controlSize(.mini).scaleEffect(0.7)
-                                    Text("老师正在边讲边写…")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(Color(hex: 0x64748B))
-                                }
-                                .padding(.leading, 24)
-                                .padding(.top, 2)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isBoardCollapsed.toggle()
                     }
-                    .frame(minHeight: 220, maxHeight: 460)
-                    .onChange(of: teacher.boardRevealCount) { newValue in
-                        guard newValue > 0 else { return }
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo(max(0, newValue - 1), anchor: .bottom)
-                        }
-                    }
+                }) {
+                    Image(systemName: isBoardCollapsed ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(CodexTheme.textTertiary)
+                        .frame(width: 20, height: 20)
                 }
-                .background(Color(hex: 0x111318))
+                .buttonStyle(.plain)
+                .help(isBoardCollapsed ? "展开实时板书" : "收起实时板书")
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(Color(hex: 0xF8FAFC))
+
+            if !isBoardCollapsed {
+                Rectangle()
+                    .fill(CodexTheme.border.opacity(0.55))
+                    .frame(height: 1)
+
+                if teacher.showBoardHistory {
+                    boardHistoryList
+                } else if teacher.currentBoard.isEmpty {
+                    Text("讲解推进时，核心推导会一行一行同步写在这里。点任意一行可以说「这一步没懂」。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(CodexTheme.textTertiary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: 0xFBFDFE))
+                } else if teacher.currentBoard.count <= 5 {
+                    boardLinesColumn
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: 0xFBFDFE))
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: true) {
+                            boardLinesColumn
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: 156)
+                        .onChange(of: teacher.boardRevealCount) { newValue in
+                            guard newValue > 0 else { return }
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                proxy.scrollTo(max(0, newValue - 1), anchor: .bottom)
+                            }
+                        }
+                    }
+                    .background(Color(hex: 0xFBFDFE))
+                }
+            }
+        }
+        .background(Color(hex: 0xFBFDFE))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(CodexTheme.border.opacity(0.85), lineWidth: 1))
+    }
+
+    private var boardLinesColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(teacher.currentBoard.enumerated()), id: \.offset) { idx, line in
+                let isRevealed = idx < teacher.boardRevealCount
+                BoardLineRow(
+                    index: idx,
+                    line: line,
+                    isRevealed: isRevealed,
+                    isHighlighted: teacher.isBoardLineHighlighted(idx),
+                    isStruck: teacher.isBoardLineStruck(idx),
+                    emphasisTerms: teacher.boardEmphasisTerms,
+                    onAskStep: { teacher.askAboutBoardLine(idx) }
+                )
+                .id(idx)
             }
 
-            HStack(spacing: 5) {
-                Image(systemName: "hand.tap")
-                    .font(.system(size: 9.5))
-                Text("点击任意一行 →「这一步没懂」，老师会当场拆解")
-                    .font(.system(size: 10))
+            if teacher.hiddenBoardLineCount > 0 {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini).scaleEffect(0.65)
+                    Text("老师正在边讲边写…")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(CodexTheme.textTertiary)
+                }
+                .padding(.leading, 24)
+                .padding(.top, 2)
             }
-            .foregroundStyle(Color(hex: 0x64748B))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(hex: 0x18181B))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: 0x27272A), lineWidth: 1))
     }
 
     private var boardHistoryList: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 if teacher.boardSnapshots.isEmpty {
                     Text("本课还没有板书记录。")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: 0x71717A))
+                        .foregroundStyle(CodexTheme.textTertiary)
                 } else {
                     ForEach(Array(teacher.boardSnapshots.enumerated().reversed()), id: \.element.id) { _, snap in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(snap.title)
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color(hex: 0x38BDF8))
+                                .foregroundStyle(CodexTheme.blue)
                             ForEach(Array(snap.lines.enumerated()), id: \.offset) { _, line in
                                 Text(line.isEmpty ? " " : line)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(Color(hex: 0xCBD5E1))
+                                    .foregroundStyle(CodexTheme.textPrimary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(hex: 0x1E293B).opacity(0.65)))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(CodexTheme.border.opacity(0.75), lineWidth: 1))
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minHeight: 220, maxHeight: 460)
-        .background(Color(hex: 0x111318))
+        .frame(height: 164)
+        .background(Color(hex: 0xF8FAFC))
     }
 
     // MARK: - 2. Wrong Questions Queue Panel
@@ -2270,14 +2306,14 @@ struct BoardLineRow: View {
     @State private var isHovering = false
 
     private var textColor: Color {
-        if isStruck { return Color(hex: 0xF87171) }
-        if isHighlighted { return Color(hex: 0xFDE68A) }
-        return Color(hex: 0xE4E4E7)
+        if isStruck { return Color(hex: 0xB91C1C) }
+        if isHighlighted { return Color(hex: 0x92400E) }
+        return Color(hex: 0x1E293B)
     }
 
     private var backgroundColor: Color {
-        if isStruck { return Color(hex: 0x7F1D1D).opacity(0.22) }
-        if isHighlighted { return Color(hex: 0xF59E0B).opacity(0.16) }
+        if isStruck { return Color(hex: 0xFEE2E2) }
+        if isHighlighted { return Color(hex: 0xFEF3C7) }
         return .clear
     }
 
@@ -2287,7 +2323,7 @@ struct BoardLineRow: View {
             var searchStart = attr.startIndex
             while let range = attr[searchStart...].range(of: term) {
                 attr[range].font = .system(size: 12, weight: .bold, design: .monospaced)
-                attr[range].foregroundColor = Color(hex: 0xFCD34D)
+                attr[range].foregroundColor = CodexTheme.accent
                 searchStart = range.upperBound
                 if searchStart >= attr.endIndex { break }
             }
@@ -2299,23 +2335,23 @@ struct BoardLineRow: View {
         HStack(alignment: .top, spacing: 8) {
             Text("\(index + 1)")
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(isRevealed ? Color(hex: 0x52525B) : Color(hex: 0x27272A))
+                .foregroundStyle(isRevealed ? Color(hex: 0x94A3B8) : Color(hex: 0xCBD5E1))
                 .frame(width: 16, alignment: .trailing)
 
             Text(attributedLine)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(textColor)
-                .strikethrough(isStruck, color: Color(hex: 0xF87171))
-                .lineSpacing(4)
+                .strikethrough(isStruck, color: CodexTheme.red)
+                .lineSpacing(3.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if isRevealed && isHovering {
                 Text("这一步没懂")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x38BDF8))
+                    .foregroundStyle(CodexTheme.blue)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color(hex: 0x38BDF8).opacity(0.15)))
+                    .background(Capsule().fill(CodexTheme.blueSoft))
                     .fixedSize()
             }
         }
@@ -2323,12 +2359,12 @@ struct BoardLineRow: View {
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 5)
-                .fill(isHovering && isRevealed ? Color(hex: 0x1E293B).opacity(0.9) : backgroundColor)
+                .fill(isHovering && isRevealed ? Color(hex: 0xE2E8F0).opacity(0.55) : backgroundColor)
         )
         .overlay(alignment: .leading) {
             if isHighlighted || isStruck {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(isStruck ? Color(hex: 0xF87171) : Color(hex: 0xFBBF24))
+                    .fill(isStruck ? CodexTheme.red : CodexTheme.amber)
                     .frame(width: 2.5)
                     .padding(.vertical, 2)
             }
@@ -3108,7 +3144,7 @@ struct WrongQuestionCardView: View {
 struct LiveVerificationSandboxCard: View {
     @ObservedObject var teacher: Teacher
     @State private var customPrediction: String = ""
-    @State private var isExpanded: Bool = true
+    @State private var isExpanded: Bool = false
 
     var body: some View {
         let predictions = teacher.suggestedSandboxPredictions
@@ -3117,10 +3153,10 @@ struct LiveVerificationSandboxCard: View {
                 Button(action: { withAnimation(.easeOut(duration: 0.16)) { isExpanded.toggle() } }) {
                     HStack(spacing: 6) {
                         Image(systemName: "flask.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(CodexTheme.blue)
                         Text("R5 先预测再验真")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(CodexTheme.textPrimary)
                         Text(teacher.current.phase)
                             .font(.system(size: 10.5, weight: .semibold))
@@ -3148,6 +3184,10 @@ struct LiveVerificationSandboxCard: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(matched ? CodexTheme.accentSoft : CodexTheme.amberSoft))
+                } else if !isExpanded {
+                    Text("点击展开猜想推演")
+                        .font(.system(size: 11))
+                        .foregroundStyle(CodexTheme.textTertiary)
                 }
             }
 
@@ -3234,10 +3274,18 @@ struct LiveVerificationSandboxCard: View {
                 }
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, isExpanded ? 14 : 11)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(CodexTheme.border, lineWidth: 1))
+        .onChange(of: teacher.lastSandboxResult?.traceLines.count ?? 0) { count in
+            if count > 0 {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isExpanded = true
+                }
+            }
+        }
     }
 }
 

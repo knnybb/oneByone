@@ -28,10 +28,10 @@
       --purple-soft: #EDE9FE;
       --danger: #DC2626;
       --danger-soft: #FEE2E2;
-      --board-bg: #111318;
-      --board-head: #18181B;
-      --board-border: #27272A;
-      --board-ink: #E4E4E7;
+      --board-bg: #FBFDFE;
+      --board-head: #F8FAFC;
+      --board-border: rgba(148, 163, 184, 0.35);
+      --board-ink: #1E293B;
       --shadow-card: 0 4px 18px rgba(15, 23, 42, 0.05);
       --glass-blur: blur(16px);
       --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
@@ -61,9 +61,9 @@
       --purple-soft: rgba(124, 58, 237, 0.24);
       --danger: #F87171;
       --danger-soft: rgba(220, 38, 38, 0.22);
-      --board-bg: #090D16;
-      --board-head: #111827;
-      --board-border: #334155;
+      --board-bg: #151C2C;
+      --board-head: #1B2436;
+      --board-border: rgba(148, 163, 184, 0.22);
       --board-ink: #E2E8F0;
       --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
     }
@@ -543,10 +543,11 @@
     .badge.danger { background: var(--danger-soft); color: var(--danger); }
 
     .prompt-title {
-      font-size: 16.5px;
-      font-weight: 600;
-      line-height: 1.6;
-      margin: 0 0 10px;
+      font-size: 18px;
+      font-weight: 500;
+      line-height: 1.7;
+      margin: 4px 0 8px;
+      color: var(--ink);
     }
 
     .callout {
@@ -570,74 +571,73 @@
       flex-shrink: 0;
     }
 
-    /* Split Current Classroom Stage & Progressive Chalkboard */
-    .stage-split {
-      display: grid;
-      grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.95fr);
-      gap: 14px;
-      align-items: start;
-    }
-    @media (max-width: 1160px) {
-      .stage-split { grid-template-columns: 1fr; }
+    /* Full-width Classroom Hero + Compact Collapsible Chalkboard */
+    .classroom-flow {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
 
     .chalkboard-card {
       background: var(--board-bg);
       border: 1px solid var(--board-border);
-      border-radius: 13px;
+      border-radius: 11px;
       overflow: hidden;
       color: var(--board-ink);
-      box-shadow: var(--shadow-card);
     }
     .chalkboard-head {
-      padding: 10px 14px;
+      padding: 7px 14px;
       background: var(--board-head);
       border-bottom: 1px solid var(--board-border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      min-height: 34px;
+    }
+    .chalkboard-head.collapsed {
+      border-bottom: none;
     }
     .chalkboard-body {
-      padding: 12px 14px;
+      padding: 8px 14px 10px;
       display: flex;
       flex-direction: column;
-      gap: 5px;
-      max-height: 410px;
+      gap: 3px;
+      max-height: 168px;
       overflow-y: auto;
     }
     .board-line {
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      padding: 5px 8px;
+      padding: 4px 7px;
       border-radius: 6px;
       font-family: var(--mono);
       font-size: 12px;
-      line-height: 1.55;
+      line-height: 1.5;
       cursor: pointer;
       border-left: 2.5px solid transparent;
       transition: background .15s, opacity .2s;
     }
-    .board-line:hover { background: rgba(56, 189, 248, 0.12); }
+    .board-line:hover { background: rgba(148, 163, 184, 0.16); }
     .board-line.highlighted {
-      background: rgba(245, 158, 11, 0.16);
-      border-left-color: #FBBF24;
-      color: #FDE68A;
+      background: var(--amber-soft);
+      border-left-color: var(--amber);
+      color: var(--ink);
     }
     .board-line.struck {
-      background: rgba(127, 29, 29, 0.25);
-      border-left-color: #F87171;
-      color: #FCA5A5;
+      background: var(--danger-soft);
+      border-left-color: var(--danger);
+      color: var(--danger);
       text-decoration: line-through;
     }
     .board-line-num {
-      color: #64748B;
+      color: var(--ink-tertiary);
       font-size: 10.5px;
       width: 18px;
       text-align: right;
       flex-shrink: 0;
-      margin-top: 2px;
+      margin-top: 1px;
     }
     .board-line-ask {
       margin-left: auto;
@@ -645,24 +645,38 @@
       font-family: var(--sans);
       padding: 1px 6px;
       border-radius: 999px;
-      background: rgba(56, 189, 248, 0.16);
-      color: #38BDF8;
+      background: var(--blue-soft);
+      color: var(--blue);
       opacity: 0;
       white-space: nowrap;
       flex-shrink: 0;
     }
     .board-line:hover .board-line-ask { opacity: 1; }
-    .board-em { color: #FCD34D; font-weight: 700; }
+    .board-em { color: var(--accent); font-weight: 700; }
 
-    .chalkboard-foot {
-      padding: 7px 14px;
-      background: var(--board-head);
-      border-top: 1px solid var(--board-border);
-      font-size: 10.5px;
-      color: #94A3B8;
+    .sandbox-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 16px;
+      box-shadow: var(--shadow-card);
+      backdrop-filter: var(--glass-blur);
+    }
+    .sandbox-card.open {
+      padding: 13px 16px;
+    }
+    .sandbox-head-btn {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      padding: 0;
       display: flex;
-      justify-content: space-between;
       align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
     }
 
     .board-box {
@@ -2326,8 +2340,10 @@
       boardRevealTimer: null,
       boardSnapshots: [],
       showBoardHistory: false,
+      boardCollapsed: false,
 
       // R5 sandbox & R7 recap
+      sandboxExpanded: false,
       sandboxPredictionInput: '',
       lastSandboxResult: null,
       lastRecapSummary: null,
@@ -4847,12 +4863,8 @@
 
       const recs = suggestedPredictionsForCourse(c, s);
       const sb = state.lastSandboxResult;
-      const sandboxHtml = `
-        <div class="sandbox-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <span class="card-label">🧪 R5 先预测再验真沙盒（原地推演 · 不覆盖黑板）</span>
-            <span class="badge blue">Predict-Then-Verify</span>
-          </div>
+      const sandboxBodyHtml = state.sandboxExpanded ? `
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
           <div class="sandbox-pred-row">
             <input class="type-input" id="sandboxInput" value="${escapeHtml(state.sandboxPredictionInput)}" placeholder="输入你对因果结果或边界反例的预测…" oninput="state.sandboxPredictionInput=this.value" onkeydown="if(event.key==='Enter')runSandboxFromInput()" />
             <button class="module-mgr-btn primary" onclick="runSandboxFromInput()">▶ 运行验真</button>
@@ -4870,12 +4882,28 @@
             </div>
           ` : ''}
         </div>
+      ` : '';
+
+      const sandboxHtml = `
+        <div class="sandbox-card ${state.sandboxExpanded ? 'open' : ''}">
+          <button class="sandbox-head-btn" onclick="toggleSandboxExpanded()">
+            <span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap">
+              <span class="card-label" style="color:var(--ink)">🧪 R5 先预测再验真</span>
+              <span class="badge blue" style="font-size:10px">Predict-Then-Verify</span>
+              <span style="font-size:11px;color:var(--ink-tertiary)">${state.sandboxExpanded ? '▾' : '▸'}</span>
+            </span>
+            <span style="font-size:11px;color:${sb ? (sb.matched ? 'var(--accent)' : 'var(--amber)') : 'var(--ink-tertiary)'}">
+              ${sb ? (sb.matched ? '✅ 预测吻合' : '⚠️ 存在偏差') : (state.sandboxExpanded ? '收起' : '点击展开猜想推演')}
+            </span>
+          </button>
+          ${sandboxBodyHtml}
+        </div>
       `;
 
       const dlgHtml = dlg.length ? `
         <div class="dialogue-list">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <span class="card-label">实时双人课堂对话流（近 ${Math.min(10, dlg.length)} 轮）</span>
+            <span class="card-label">课堂对话 · 近 ${Math.min(10, dlg.length)} 轮</span>
             <button class="icon-btn" onclick="exportReport()">📝 导出 .md</button>
           </div>
           ${dlg.slice(-10).map((entry, idx) => `
@@ -4895,12 +4923,12 @@
       const boardBodyHtml = state.showBoardHistory
         ? (state.boardSnapshots.length
             ? state.boardSnapshots.slice().reverse().map(snap => `
-                <div style="padding:8px 10px;border-radius:8px;background:rgba(30,41,59,0.7);margin-bottom:6px">
-                  <div style="font-size:11px;font-weight:700;color:#38BDF8;margin-bottom:4px">${escapeHtml(snap.title)}</div>
+                <div style="padding:8px 10px;border-radius:8px;background:var(--surface-solid);border:1px solid var(--line);margin-bottom:6px">
+                  <div style="font-size:11px;font-weight:700;color:var(--blue);margin-bottom:4px">${escapeHtml(snap.title)}</div>
                   <div style="font-family:var(--mono);font-size:11.5px;white-space:pre-line">${escapeHtml(snap.lines.join('\n'))}</div>
                 </div>
               `).join('')
-            : '<div style="font-size:12px;color:#94A3B8;padding:12px">本课还没有历史板书快照。</div>')
+            : '<div style="font-size:12px;color:var(--ink-tertiary);padding:8px">本课还没有历史板书快照。</div>')
         : boardLines.slice(0, visibleCount).map((line, idx) => {
             const isHi = state.boardHighlightIndexes.includes(idx);
             const isSt = state.boardStrikeIndexes.includes(idx);
@@ -4911,11 +4939,11 @@
                 <span class="board-line-ask">这一步没懂</span>
               </div>
             `;
-          }).join('') + (hiddenCount > 0 ? `<div style="font-size:11px;color:#64748B;padding:6px 26px">✍️ 老师正在边讲边写（还有 ${hiddenCount} 行待揭示）…</div>` : '');
+          }).join('') + (hiddenCount > 0 ? `<div style="font-size:11px;color:var(--ink-tertiary);padding:4px 26px">✍️ 老师正在边讲边写（还有 ${hiddenCount} 行待揭示）…</div>` : '');
 
       return `
         ${recapHtml}
-        <div class="stage-split">
+        <div class="classroom-flow">
           <div class="card accent">
             <div class="card-head">
               <span class="card-label">当前一对一环节 · ${escapeHtml(s.tag)}</span>
@@ -4924,25 +4952,27 @@
             ${activeQuizPrompt}
             ${fbHtml}
             <p class="prompt-title" id="stageSpeechText">${escapeHtml(s.speech)}</p>
-            <div class="callout">每次只讲透一个微概念或因果链，答对一半立即顺势追问缺失部分。</div>
-            ${sandboxHtml}
             ${dlgHtml}
           </div>
 
           <div class="chalkboard-card">
-            <div class="chalkboard-head">
-              <span style="font-size:12px;font-weight:700">⌘ 实时渐进板书</span>
+            <div class="chalkboard-head ${state.boardCollapsed ? 'collapsed' : ''}">
+              <span style="display:inline-flex;align-items:center;gap:7px">
+                <span style="font-size:11.5px;font-weight:600;color:var(--ink-secondary)">⌘ 实时板书</span>
+                <span style="font-size:10.5px;font-family:var(--mono);color:var(--ink-tertiary)">${visibleCount}/${boardLines.length}</span>
+                ${hiddenCount > 0 ? `<span class="badge blue" style="font-size:10px;padding:1px 6px">待写 ${hiddenCount} 行</span>` : ''}
+              </span>
               <div style="display:flex;gap:6px;align-items:center">
-                ${hiddenCount > 0 ? `<button class="icon-btn" style="height:22px;font-size:10.5px;background:#1E293B;color:#38BDF8;border-color:#334155" onclick="revealEntireBoard()">全部展开 (${hiddenCount})</button>` : ''}
-                <button class="icon-btn" style="height:22px;font-size:10.5px;background:#1E293B;color:#E2E8F0;border-color:#334155" onclick="toggleBoardHistory()">🕒 ${state.showBoardHistory ? '返回实时' : `历史(${state.boardSnapshots.length})`}</button>
+                ${!state.boardCollapsed && !state.showBoardHistory && boardLines.length ? `<span style="font-size:10.5px;color:var(--ink-tertiary)">点行可反问</span>` : ''}
+                ${hiddenCount > 0 ? `<button class="icon-btn" style="height:22px;font-size:10.5px" onclick="revealEntireBoard()">全部展开</button>` : ''}
+                <button class="icon-btn" style="height:22px;font-size:10.5px" onclick="toggleBoardHistory()">🕒 ${state.showBoardHistory ? '返回实时' : `历史(${state.boardSnapshots.length})`}</button>
+                <button class="icon-btn" style="height:22px;font-size:10.5px" onclick="toggleBoardCollapsed()">${state.boardCollapsed ? '展开 ▾' : '收起 ▴'}</button>
               </div>
             </div>
-            <div class="chalkboard-body">${boardBodyHtml}</div>
-            <div class="chalkboard-foot">
-              <span>点击任意一行 →「这一步没懂」当场反问</span>
-              <span>${visibleCount}/${boardLines.length} 行</span>
-            </div>
+            ${state.boardCollapsed ? '' : `<div class="chalkboard-body">${boardBodyHtml}</div>`}
           </div>
+
+          ${sandboxHtml}
         </div>
       `;
     }
@@ -6693,6 +6723,7 @@
       const s = curStep();
       const res = runVerificationSandboxEngine(c, s, pred);
       state.lastSandboxResult = res;
+      state.sandboxExpanded = true;
       recordDialogue('student', `R5 预测：${pred}`);
       recordDialogue('tutor', res.speech);
       if (res.freqs) playTone(res.freqs, 1.2);
@@ -6708,7 +6739,18 @@
     }
 
     function toggleBoardHistory() {
+      if (state.boardCollapsed) state.boardCollapsed = false;
       state.showBoardHistory = !state.showBoardHistory;
+      renderWorkspace();
+    }
+
+    function toggleBoardCollapsed() {
+      state.boardCollapsed = !state.boardCollapsed;
+      renderWorkspace();
+    }
+
+    function toggleSandboxExpanded() {
+      state.sandboxExpanded = !state.sandboxExpanded;
       renderWorkspace();
     }
 
