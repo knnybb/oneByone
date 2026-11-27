@@ -107,8 +107,12 @@ cd oneByone
 open "outputs/同桌老师原生版.app"
 ```
 
-如果你修改了 `work/TutorVoiceNative/Sources/main.swift` 源码，只需一行命令即可重新编译打包（无需打开庞大的 Xcode 工程）：
+如果你修改了 `work/TutorVoiceNative/Sources/` 下的模块化源码，可运行单元测试与一键打包脚本（无需打开庞大的 Xcode 工程）：
 ```bash
+# 运行原生核心库单元测试
+swift test --package-path work/TutorVoiceNative
+
+# 重新编译并签名打包至 outputs/同桌老师原生版.app
 bash work/TutorVoiceNative/build.sh
 ```
 
@@ -117,7 +121,17 @@ bash work/TutorVoiceNative/build.sh
 open "outputs/02-语音家教体验小样.html"
 ```
 
-### 方式三：配置本机 Breeze MLX 离线神经语音（可选）
+### 方式三：运行本地轻量代理与状态服务（可选）
+```bash
+# 启动本地后端服务（提供 /v1/lesson/turn、/v1/state/sync、/v1/tts/speech）
+python3 work/TutorBackend/server.py
+
+# 运行后端单元测试与状态机/Guardian 回归评测
+python3 -m unittest discover -s work/TutorBackend -p "test_*.py" -v
+python3 work/TutorBackend/run_eval.py
+```
+
+### 方式四：配置本机 Breeze MLX 离线神经语音（可选）
 项目默认优先连接本机 `http://127.0.0.1:8080/v1/audio/speech` 的 `mlx-community/Breeze-TTS-2-mlx-8bit` 引擎（若未启动本机服务，会自动平滑回退至 macOS 系统语音，不影响任何功能使用）。
 完整本机模型部署步骤请参考：[`outputs/08-Breeze-MLX本机语音说明.md`](outputs/08-Breeze-MLX本机语音说明.md)。
 
@@ -138,8 +152,15 @@ oneByone/
 │       └── preview-macos.png                      # macOS 原生端实机界面截图
 ├── work/
 │   ├── TutorVoiceNative/
-│   │   ├── Sources/main.swift                     # macOS 原生端完整源码 (SwiftUI + AVAudioEngine + Speech + PDFKit)
+│   │   ├── Package.swift                          # Swift Package Manager 清单 (TutorVoiceKit + TutorVoiceKitTests)
+│   │   ├── Sources/                               # 模块化原生源码 (App/Core/Data/Models/Runtime/ViewModels/Views)
+│   │   ├── Tests/TutorVoiceKitTests/              # 状态机、Guardian、持久化与 ViewModel 单元测试
 │   │   └── build.sh                               # 原生应用一键编译签名打包脚本
+│   ├── TutorBackend/
+│   │   ├── server.py                              # 本地代理、限流、SSRF 防护与版本化状态同步后端
+│   │   ├── test_server.py                         # 后端单元测试与集成测试
+│   │   ├── eval_cases.json                        # 状态机与 Guardian 回归用例集
+│   │   └── run_eval.py                            # 隔离临时目录的离线回归评测脚本
 │   └── BreezeMLX/
 │       ├── bin/launch_server.py                   # 本机 Breeze-TTS-2 MLX 语音服务启动器
 │       ├── start.sh                               # 命令行后台启动脚本

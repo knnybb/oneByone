@@ -2,7 +2,7 @@
 * text=auto eol=lf
 
 # Source code language statistics (GitHub Linguist)
-work/TutorVoiceNative/Sources/*.swift linguist-language=Swift
+work/TutorVoiceNative/**/*.swift linguist-language=Swift
 outputs/02-语音家教体验小样.html linguist-language=HTML
 outputs/同桌老师.app/Contents/Resources/app/index.html linguist-generated=true
 docs/** linguist-documentation=true

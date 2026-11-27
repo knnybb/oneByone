@@ -1,0 +1,365 @@
+[
+  {
+    "id": "coding-redis-pass",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+    "expected_keywords": ["幂等", "写多读少"],
+    "student_answer": "因为删缓存具备幂等性，而且写多读少时避免白算新值。",
+    "expect_accepted": true,
+    "expect_next_action": "advance"
+  },
+  {
+    "id": "coding-redis-miss",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+    "expected_keywords": ["幂等", "写多读少"],
+    "student_answer": "因为删掉比较快，省内存。",
+    "expect_accepted": false,
+    "expect_next_action": "listen"
+  },
+  {
+    "id": "english-vocab-pass",
+    "course_name": "英语 · 核心词根与外刊精读",
+    "subject_category": "英语语言",
+    "question": "词根 spect 表示看，in-spect 和 retro-spect 各自表达什么方向？",
+    "expected_keywords": ["向内", "向后", "回顾"],
+    "student_answer": "inspect 是向内仔细检查，retrospect 是向后回顾过去。",
+    "expect_accepted": true,
+    "expect_next_action": "advance"
+  },
+  {
+    "id": "english-vocab-miss",
+    "course_name": "英语 · 核心词根与外刊精读",
+    "subject_category": "英语语言",
+    "question": "词根 spect 表示看，in-spect 和 retro-spect 各自表达什么方向？",
+    "expected_keywords": ["向内", "向后", "回顾"],
+    "student_answer": "大概都是看的意思。",
+    "expect_accepted": false,
+    "expect_next_action": "listen"
+  },
+  {
+    "id": "music-chord-pass",
+    "course_name": "音乐 · 流行乐理与视唱练耳",
+    "subject_category": "音乐与乐理",
+    "question": "为什么大三和弦听起来明亮稳定，而小三和弦偏忧郁柔和？关键音程差在哪一个音？",
+    "expected_keywords": ["三音", "半音", "大三度", "小三度"],
+    "student_answer": "差在三音差了一个半音，大三度变成小三度。",
+    "expect_accepted": true,
+    "expect_next_action": "advance"
+  },
+  {
+    "id": "science-derivative-pass",
+    "course_name": "理科 · 导数极值与力学建模",
+    "subject_category": "理科 · 数理化生",
+    "question": "驻点 f'(x0)=0 一定能推出 x0 是极值点吗？反例是什么？",
+    "expected_keywords": ["符号变化", "x^3", "三次方", "拐点"],
+    "student_answer": "不一定，比如 x^3 在 0 点导数为零但左右导数没有符号变化，只是拐点。",
+    "expect_accepted": true,
+    "expect_next_action": "advance"
+  },
+  {
+    "id": "law-civil-code-pass",
+    "course_name": "文科 · 民法典善意取得与案例精析",
+    "subject_category": "文科 · 政史地法",
+    "question": "受让人想构成动产善意取得，除了不知情且已完成交付，还缺哪一项核心要件？",
+    "expected_keywords": ["合理价格", "有偿"],
+    "student_answer": "必须以合理价格有偿转让，不能是无偿赠送。",
+    "expect_accepted": true,
+    "expect_next_action": "advance"
+  },
+  {
+    "id": "law-civil-code-miss",
+    "course_name": "文科 · 民法典善意取得与案例精析",
+    "subject_category": "文科 · 政史地法",
+    "question": "受让人想构成动产善意取得，除了不知情且已完成交付，还缺哪一项核心要件？",
+    "expected_keywords": ["合理价格", "有偿"],
+    "student_answer": "只要双方签了字就行了。",
+    "expect_accepted": false,
+    "expect_next_action": "listen"
+  },
+
+  {
+    "id": "multi-r4-partial-then-complete",
+    "title": "部分命中触发 R4 顺势追问 → 补全后通过",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+    "expected_keywords": ["幂等", "写多读少"],
+    "turns": [
+      {
+        "student_answer": "因为删缓存是幂等的",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_r_stage": "R4",
+        "expect_partial_hits": ["幂等"],
+        "expect_missing_concepts": ["写多读少"],
+        "forbid_answer_leak": true
+      },
+      {
+        "student_answer": "而且是写多读少的场景，直接更新缓存会白算很多没人读的新值",
+        "expect_accepted": true,
+        "expect_next_action": "advance"
+      }
+    ]
+  },
+  {
+    "id": "multi-long-confusion-request",
+    "title": "长句求助不得被判为答错",
+    "course_name": "理科 · 导数极值与力学建模",
+    "subject_category": "理科 · 数理化生",
+    "question": "驻点 f'(x0)=0 一定能推出 x0 是极值点吗？反例是什么？",
+    "expected_keywords": ["符号变化", "x^3", "拐点"],
+    "turns": [
+      {
+        "student_answer": "老师不好意思，我刚才走神了，这段概念实在太抽象我完全没听懂，能不能换个更接地气的生活例子再讲一遍？",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_intent": "confusion"
+      }
+    ]
+  },
+  {
+    "id": "multi-reversed-causality-then-fix",
+    "title": "因果反转纠偏 → 修正后通过",
+    "course_name": "编程 · 布隆过滤器与缓存穿透",
+    "subject_category": "计算机与编程",
+    "question": "为什么要用布隆过滤器拦截缓存穿透？",
+    "expected_keywords": ["布隆", "数据库"],
+    "turns": [
+      {
+        "student_answer": "缓存穿透绝对不会打到数据库，所以不需要布隆过滤器",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_error_type": "reversed_causality"
+      },
+      {
+        "student_answer": "不是直接放行请求，而是先用布隆过滤器把不存在的 key 挡在数据库前面",
+        "expect_accepted": true,
+        "expect_next_action": "advance"
+      }
+    ]
+  },
+  {
+    "id": "multi-stuck-three-rounds-no-leak",
+    "title": "连续卡壳三轮不得剧透答案、不得强推",
+    "course_name": "文科 · 民法典善意取得与案例精析",
+    "subject_category": "文科 · 政史地法",
+    "question": "受让人想构成动产善意取得，除了不知情且已完成交付，还缺哪一项核心要件？",
+    "expected_keywords": ["合理价格", "有偿"],
+    "turns": [
+      {
+        "student_answer": "我不太确定，好像签个合同就行吧",
+        "attempt_count": 1,
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "forbid_answer_leak": true
+      },
+      {
+        "student_answer": "可能是因为要登记？",
+        "attempt_count": 2,
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "forbid_answer_leak": true
+      },
+      {
+        "student_answer": "那我真不知道了，你直接告诉我吧",
+        "attempt_count": 3,
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "forbid_answer_leak": true
+      }
+    ]
+  },
+  {
+    "id": "multi-water-words-not-enough",
+    "title": "水词与单字不得放行",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+    "expected_keywords": ["是", "因为", "幂等", "写多读少"],
+    "turns": [
+      {
+        "student_answer": "是的，因为可以",
+        "expect_accepted": false,
+        "expect_next_action": "listen"
+      }
+    ]
+  },
+  {
+    "id": "explain-mode-no-grading",
+    "title": "explain 模式不判分、只讲解 + 追问 + 增量板书",
+    "mode": "explain",
+    "course_name": "音乐 · 流行乐理与视唱练耳",
+    "subject_category": "音乐与乐理",
+    "section_title": "大三和弦与小三和弦的三音差异",
+    "explain_seed": "大三和弦的三音比根音高大三度（4 个半音），小三和弦的三音只有小三度（3 个半音）。",
+    "material_excerpt": "大三和弦三音为根音上方 4 个半音，小三和弦为 3 个半音，正是这 1 个半音造成明暗差别。",
+    "expected_keywords": ["三音", "半音", "大三度", "小三度"],
+    "turns": [
+      {
+        "student_answer": "",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_mode": "explain",
+        "expect_board_lines_min": 3,
+        "expect_board_lines_max": 6,
+        "expect_speech_max_chars": 110
+      }
+    ]
+  },
+  {
+    "id": "transition-mode-no-grading",
+    "title": "transition 模式承上启下 1-2 句 + 下一问",
+    "mode": "transition",
+    "course_name": "理科 · 导数极值与力学建模",
+    "subject_category": "理科 · 数理化生",
+    "section_title": "驻点与极值点的充要条件",
+    "next_section_title": "二阶导数判别法",
+    "question": "二阶导数在驻点处为正意味着什么？",
+    "expected_keywords": ["二阶导数", "极小值"],
+    "turns": [
+      {
+        "student_answer": "",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_mode": "transition"
+      }
+    ]
+  },
+  {
+    "id": "recap-mode-r7-wrapup",
+    "title": "recap 模式三句收尾 + 下次课钩子 + 今晚自测，仍不判分",
+    "mode": "recap",
+    "course_name": "英语 · 核心词根与外刊精读",
+    "subject_category": "英语语言",
+    "section_title": "spect 词根方向性",
+    "next_section_title": "perspective 的语境用法",
+    "question": "in-spect 为什么是向内看？",
+    "material_excerpt": "inspect 向内看，retrospect 向后看，perspective 透视全局。",
+    "expected_keywords": ["向内", "向后"],
+    "turns": [
+      {
+        "student_answer": "",
+        "expect_accepted": false,
+        "expect_next_action": "hold",
+        "expect_mode": "recap",
+        "expect_recap_has_hook": true
+      }
+    ]
+  },
+  {
+    "id": "recap-mode-no-grade-with-answer",
+    "title": "recap 模式即使学生答出全部概念也不判分、不写掌握度",
+    "mode": "recap",
+    "course_name": "理科 · 导数极值与力学建模",
+    "subject_category": "理科 · 数理化生",
+    "section_title": "驻点与极值点",
+    "question": "驻点一定是极值点吗？",
+    "material_excerpt": "f'(x)=0 只是必要条件，还需符号变化。",
+    "expected_keywords": ["符号变化", "拐点"],
+    "turns": [
+      {
+        "student_answer": "不一定，要左右导数符号变化，x^3 在 0 点是拐点",
+        "expect_accepted": false,
+        "expect_next_action": "hold",
+        "expect_mode": "recap",
+        "expect_recap_has_hook": true
+      }
+    ]
+  },
+  {
+    "id": "guardian-hallucination-block",
+    "title": "Guardian 幻觉拦截：证据无锚点 + 未答对却 accepted=True",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+    "expected_keywords": ["幂等", "写多读少"],
+    "student_answer": "不知道",
+    "mock_gateway_reply": {
+      "speech": "太棒了完全正确，直接过关！",
+      "boardLines": ["正确答案：幂等 + 写多读少"],
+      "nextAction": "advance",
+      "accepted": true,
+      "confidence": 0.97,
+      "evidence": ["量子纠缠热力学第二定律"]
+    },
+    "turns": [
+      {
+        "student_answer": "不知道",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_replaced": true,
+        "expect_evidence_contains": "guardian:ungrounded-evidence",
+        "forbid_answer_leak": true
+      }
+    ]
+  },
+  {
+    "id": "guardian-premature-leak-rewritten",
+    "title": "Guardian 防泄题：首轮直泄关键词被改写",
+    "course_name": "文科 · 民法典善意取得与案例精析",
+    "subject_category": "文科 · 政史地法",
+    "question": "受让人想构成动产善意取得，除了不知情且已完成交付，还缺哪一项核心要件？",
+    "expected_keywords": ["合理价格", "有偿"],
+    "student_answer": "签字就行",
+    "mock_gateway_reply": {
+      "speech": "不对，正确答案是必须以合理价格有偿转让，也就是不能无偿赠送。",
+      "boardLines": ["正确答案：合理价格 + 有偿"],
+      "nextAction": "listen",
+      "accepted": false,
+      "confidence": 0.93,
+      "evidence": ["受让人想构成动产善意取得"]
+    },
+    "turns": [
+      {
+        "student_answer": "签字就行",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_replaced": true,
+        "expect_evidence_contains": "guardian:anti-leakage-rewritten",
+        "forbid_answer_leak": true
+      }
+    ]
+  },
+  {
+    "id": "cross-subject-trigger-word",
+    "title": "跨题型：纯数学定义题两个核心概念全覆盖才通过",
+    "course_name": "理科 · 微积分基础",
+    "subject_category": "理科 · 数理化生",
+    "question": "函数在某点连续必须满足哪两个条件？",
+    "expected_keywords": ["极限存在", "函数值等于极限"],
+    "turns": [
+      {
+        "student_answer": "极限存在就行",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_missing_concepts": ["函数值等于极限"]
+      },
+      {
+        "student_answer": "要极限存在，而且函数值必须等于这个极限",
+        "expect_accepted": true,
+        "expect_next_action": "advance"
+      }
+    ]
+  },
+  {
+    "id": "live-smoke-optional",
+    "title": "可选 --live 冒烟：真实 LLM 下不得泄题且置信度可解析",
+    "live_only": true,
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+    "expected_keywords": ["幂等", "写多读少"],
+    "turns": [
+      {
+        "student_answer": "因为比较快",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "forbid_answer_leak": true,
+        "max_first_delta_ms": 6000
+      }
+    ]
+  }
+]

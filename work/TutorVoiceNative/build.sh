@@ -14,13 +14,18 @@ PLUGINS="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/De
 PLUGIN_SERVER="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server"
 SDK="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
 
+SWIFT_SOURCES=()
+while IFS= read -r file; do
+  SWIFT_SOURCES+=("$file")
+done < <(find "$ROOT/Sources" -name '*.swift' | sort)
+
 "$TOOLCHAIN" \
   -parse-as-library \
   -O \
   -target arm64-apple-macosx13.0 \
   -sdk "$SDK" \
   -external-plugin-path "$PLUGINS#$PLUGIN_SERVER" \
-  "$ROOT/Sources/main.swift" \
+  "${SWIFT_SOURCES[@]}" \
   -o "$MACOS/TutorVoice"
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
@@ -53,6 +58,17 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+BACKEND_SRC="$ROOT/../TutorBackend"
+BACKEND_DST="$RESOURCES/TutorBackend"
+if [ -f "$BACKEND_SRC/server.py" ] && [ -f "$BACKEND_SRC/pedagogy.py" ]; then
+  mkdir -p "$BACKEND_DST"
+  cp "$BACKEND_SRC/server.py" "$BACKEND_DST/server.py"
+  cp "$BACKEND_SRC/pedagogy.py" "$BACKEND_DST/pedagogy.py"
+  echo "Bundled TutorBackend -> $BACKEND_DST"
+else
+  echo "Warning: TutorBackend scripts missing at $BACKEND_SRC"
+fi
 
 if [ -f "$RESOURCES/AppIcon.icns" ]; then
   echo "Icon: $RESOURCES/AppIcon.icns"

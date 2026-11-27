@@ -12,8 +12,10 @@ if curl -fsS --max-time 1 http://127.0.0.1:8080/health >/dev/null 2>&1; then
 fi
 
 cd "$ROOT/work/gust-breeze-tts-2-mlx-server"
-export HF_HOME="$ROOT/work/BreezeMLX/cache"
+export HF_HOME="${HF_HOME:-$ROOT/work/BreezeMLX/cache}"
 export BREEZE_MLX_CACHE_GB=1
+export BREEZE_MLX_COMPILE="${BREEZE_MLX_COMPILE:-1}"
+export BREEZE_MLX_FAST_FIRST="${BREEZE_MLX_FAST_FIRST:-6}"
 
 echo "正在启动 Breeze MLX 本机语音服务…"
 echo "日志：$LOG"

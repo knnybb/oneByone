@@ -28,7 +28,7 @@ work/BreezeMLX/cache/
 work/BreezeMLX/uv-cache/
 work/gust-breeze-tts-2-mlx-server/
 work/tools/
-models/
+/models/
 *.safetensors
 *.gguf
 *.bin

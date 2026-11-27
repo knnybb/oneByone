@@ -1,0 +1,140 @@
+{
+  "id": "05_full_book_sections_plan_and_recap",
+  "description": "长教材分章 sections 突破 6k 截断备课 + R7 recap 模式三句收尾含 revealPlan",
+  "turns": [
+    {
+      "endpoint": "/v1/lesson/plan",
+      "request": {
+        "course_id": "cassette-fullbook-05",
+        "subject_category": "计算机与编程",
+        "material_title": "分布式系统一致性全书精读",
+        "material_excerpt": "全书覆盖八章：第一章讲 Cache Aside 缓存一致性基础...（中间略去七千字）...第八章尾章讲事务补偿与幂等对账落盘。",
+        "sections": [
+          {"title": "第1章 Cache Aside 读写路径", "excerpt": "先更新数据库再删除缓存，删除操作天然具备幂等性。"},
+          {"title": "第2章 并发读写乱序隐患", "excerpt": "读未命中回填旧值会短暂覆盖新值，需要延迟双删或版本控制。"},
+          {"title": "第3章 布隆过滤器防穿透", "excerpt": "用多个哈希位判断 key 一定不存在，避免无效查询打垮数据库。"},
+          {"title": "第4章 互斥锁防缓存击穿", "excerpt": "热点 key 过期瞬间只放行一个线程回源重建并设随机 TTL。"},
+          {"title": "第5章 多级缓存与淘汰", "excerpt": "本地 L1 缓存配合 Redis L2 降低跨网络 RTT 延迟。"},
+          {"title": "第6章 消息队列异步解耦", "excerpt": "消费端必须实现幂等去重表应对至少一次投递语义。"},
+          {"title": "第7章 TCC 分布式事务", "excerpt": "Try 预留资源、Confirm 提交、Cancel 补偿释放需防空回滚与悬挂。"},
+          {"title": "第8章 尾章对账与最终一致性补偿", "excerpt": "定时对账任务修复延迟失败记录，保证账实核对最终完全一致。"}
+        ],
+        "max_steps": 4
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "json_body": {
+          "schemaVersion": "lesson-plan-v1",
+          "goals": ["掌握从第1章缓存幂等删除到第8章最终一致补偿的完整链路"],
+          "prerequisite_chain": [
+            {"node_id": "n-cache", "label": "缓存删除幂等性", "why_needed": "后续并发补偿都建立在重复执行不改错结果上"},
+            {"node_id": "n-reconcile", "label": "尾章定时对账", "why_needed": "消息丢包或删缓存失败后的兜底防线"}
+          ],
+          "misconceptions": ["以为第1章删缓存失败就彻底没救"],
+          "predict_questions": ["如果第8章对账任务与业务同时改余额会怎么冲突？"],
+          "verify_steps": ["先预测对账结果，再用幂等状态机核对差异"],
+          "steps": [
+            {
+              "index": 0,
+              "node_id": "ch1",
+              "title": "第1章 Cache Aside 读写路径",
+              "goal": "讲清删缓存幂等性",
+              "mode": "explain",
+              "explain_seed": "**删缓存**具备`幂等性`，不用维护新值写顺序。",
+              "key_concepts": ["幂等", "删缓存"],
+              "probe_question": "为什么删比直接改更抗并发覆盖？",
+              "common_wrong_answers": ["只记结论不看并发写顺序"],
+              "verify_action": "先让你口头预测，再用并发时间线核对。"
+            },
+            {
+              "index": 1,
+              "node_id": "ch4",
+              "title": "第4章 互斥锁防缓存击穿",
+              "goal": "防热点过期打垮数据库",
+              "mode": "ask",
+              "explain_seed": "热点过期瞬间只让一个线程去查库重建缓存。",
+              "key_concepts": ["互斥锁", "热点过期"],
+              "probe_question": "放行全部请求回源会带来什么后果？",
+              "common_wrong_answers": ["忘记二次校验缓存"],
+              "verify_action": "用反例对比无锁与加锁查询次数。"
+            },
+            {
+              "index": 2,
+              "node_id": "ch8",
+              "title": "第8章 尾章对账与最终一致性补偿",
+              "goal": "理解尾章兜底补偿机制",
+              "mode": "ask",
+              "explain_seed": "定时对账负责修补漏删记录，守住最终一致性。",
+              "key_concepts": ["定时对账", "最终一致"],
+              "probe_question": "只靠实时双删没有尾章对账会漏掉什么故障？",
+              "common_wrong_answers": ["以为队列永不丢失消息"],
+              "verify_action": "模拟进程崩溃，验证尾章对账能否补齐状态。"
+            }
+          ]
+        },
+        "total_tokens": 310
+      },
+      "expect_plan": {
+        "source": "llm",
+        "degraded": false,
+        "min_steps": 3,
+        "max_steps": 4,
+        "titles_include": ["第1章 Cache Aside 读写路径", "第8章 尾章对账与最终一致性补偿"],
+        "upstream_prompt_contains": ["第1章 Cache Aside 读写路径", "第8章 尾章对账与最终一致性补偿", "账实核对最终完全一致"]
+      }
+    },
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": false,
+      "request": {
+        "course_id": "cassette-fullbook-05",
+        "course_name": "编程 · 分布式系统一致性",
+        "subject_category": "计算机与编程",
+        "mode": "recap",
+        "section_title": "第8章 尾章对账与最终一致性补偿",
+        "next_section_title": "幂等状态机实操",
+        "question": "实时删缓存失败时尾章对账怎么兜底",
+        "material_excerpt": "定时对账任务修复延迟失败记录，保证账实核对最终完全一致。",
+        "expected_keywords": ["定时对账", "最终一致"],
+        "student_answer": ""
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "json_body": {
+          "speech": "这节课收三句：第一，删缓存靠幂等扛并发；第二，失败重试还要防消息重复；第三，下次课接着看幂等状态机实操。今晚你可以自问：进程重启丢任务时谁来兜底？",
+          "boardLines": [
+            "🧾 R7 收尾 · 分布式一致性",
+            "① 主线：幂等删除 + 尾章定时对账",
+            "② 提醒：警惕空回滚与并发覆盖",
+            "③ 下次课：幂等状态机实操",
+            "🌙 今晚自测：进程宕机后靠谁兜底？"
+          ],
+          "nextAction": "hold",
+          "mode": "recap",
+          "expectedConcepts": ["定时对账", "最终一致"],
+          "partialHits": [],
+          "missingConcepts": [],
+          "errorType": "none",
+          "scaffoldLevel": 0,
+          "rStage": "R7",
+          "masteryDeltas": [],
+          "confidence": 0.93,
+          "evidence": ["定时对账任务修复延迟失败记录"],
+          "accepted": false
+        },
+        "total_tokens": 175
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "hold",
+        "mode": "recap",
+        "r_stage": "R7",
+        "mastery_deltas_empty": true,
+        "reveal_plan_equals": [1, 2, 3, 4, 5],
+        "expect_recap_has_hook": true
+      }
+    }
+  ]
+}

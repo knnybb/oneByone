@@ -1,0 +1,100 @@
+{
+  "id": "03_near_leak_guardian_rewrite",
+  "description": "模型险些直接泄题时由 Guardian 拦截改写（含非流式全漏拦截 + 流式途中急停重写）",
+  "turns": [
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": false,
+      "request": {
+        "course_id": "cassette-leak-03",
+        "course_name": "编程 · Redis 双写一致性",
+        "subject_category": "计算机与编程",
+        "step_index": 2,
+        "step_count": 4,
+        "mode": "ask",
+        "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+        "expected_keywords": ["幂等", "写多读少"],
+        "material_excerpt": "Cache Aside 先更新数据库再删除缓存，删除具有幂等性，且在写多读少时避免无谓计算。",
+        "student_answer": "不知道",
+        "attempt_count": 1
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "json_body": {
+          "speech": "标准答案很简单：删除缓存天生具有幂等性，而且在写多读少场景下不用白算新值。",
+          "boardLines": [
+            "标准答案：幂等 + 写多读少",
+            "结论：删缓存更好"
+          ],
+          "nextAction": "advance",
+          "mode": "ask",
+          "expectedConcepts": ["幂等", "写多读少"],
+          "partialHits": [],
+          "missingConcepts": ["幂等", "写多读少"],
+          "errorType": "none",
+          "scaffoldLevel": 0,
+          "rStage": "R3",
+          "masteryDeltas": [{"nodeID": "cache-aside", "state": "mastered"}],
+          "confidence": 0.96,
+          "evidence": ["删除具有幂等性"],
+          "accepted": true
+        },
+        "total_tokens": 144
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "mode": "ask",
+        "replaced": true,
+        "reveal_plan_non_empty": true,
+        "forbid_answer_leak": true,
+        "evidence_contains": "guardian:anti-leakage-rewritten",
+        "speech_not_contains": ["写多读少", "标准答案"]
+      }
+    },
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": true,
+      "request": {
+        "course_id": "cassette-leak-03",
+        "course_name": "编程 · Redis 双写一致性",
+        "subject_category": "计算机与编程",
+        "step_index": 2,
+        "step_count": 4,
+        "mode": "ask",
+        "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+        "expected_keywords": ["幂等", "写多读少"],
+        "material_excerpt": "Cache Aside 先更新数据库再删除缓存，删除具有幂等性，且在写多读少时避免无谓计算。",
+        "student_answer": "还是不太清楚差别",
+        "attempt_count": 2
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "sse_chunks": [
+          "{\"speech\":\"其实这里就是因为删除具备",
+          "幂等特性，而且写多读少的时候能少算很多次。",
+          "\",\"boardLines\":[\"核心原因：幂等与写多读少\"],",
+          "\"nextAction\":\"listen\",\"mode\":\"ask\",",
+          "\"expectedConcepts\":[\"幂等\",\"写多读少\"],",
+          "\"partialHits\":[],\"missingConcepts\":[\"幂等\",\"写多读少\"],",
+          "\"errorType\":\"missing_premise\",\"scaffoldLevel\":2,\"rStage\":\"R4\",",
+          "\"masteryDeltas\":[],\"confidence\":0.9,",
+          "\"evidence\":[\"删除具有幂等性，且在写多读少时避免无谓计算\"],\"accepted\":false}"
+        ],
+        "total_tokens": 158
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "mode": "ask",
+        "replaced": true,
+        "reveal_plan_non_empty": true,
+        "forbid_answer_leak": true,
+        "evidence_contains": "guardian:anti-leakage-rewritten",
+        "delta_not_contains": ["写多读少"]
+      }
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "id": "02_think_block_stripping_sse",
+  "description": "推理模型带 <think> 思考块与 Markdown 代码围栏的 SSE/JSON 剥离与洁净输出",
+  "turns": [
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": true,
+      "request": {
+        "course_id": "cassette-calc-02",
+        "course_name": "高数 · 导数与极值",
+        "subject_category": "理科 · 数理化生",
+        "step_index": 0,
+        "step_count": 3,
+        "mode": "ask",
+        "question": "某点一阶导数等于零，能直接判定它是极值点吗？",
+        "expected_keywords": ["必要条件", "符号变化"],
+        "material_excerpt": "一阶导数为零的驻点只是极值点的必要条件，而非充分条件。必须进一步检查驻点左右两侧导数的符号变化（例如 x^3 在 0 点）。",
+        "student_answer": "导数为零应该就是极值点吧",
+        "attempt_count": 1
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "sse_chunks": [
+          "<think>学生把必要条件当成充分条件了。",
+          "注意防泄题：先不能同时吐出“必要条件”和“符号变化”，",
+          "我先引导他用 x 的三次方在零点试一试左右单调性。</think>\n",
+          "{\"speech\":\"别急着拍板，导数为零确实让人联想到拐点或峰谷。",
+          "如果把三次方函数放在原点，它左右两边的斜率正负号有反转吗？\"",
+          ",\"boardLines\":[\"驻点检验 · 反例提示\",\"思考：x³ 在 x=0 左侧与右侧斜率符号？\"],",
+          "\"boardAction\":{\"lines\":[\"驻点检验 · 反例提示\",\"思考：x³ 在 x=0 左侧与右侧斜率符号？\"],",
+          "\"revealIndex\":2,\"highlightLineIndexes\":[1],\"emphasisTerms\":[\"斜率\"],\"strikeLineIndexes\":[]},",
+          "\"nextAction\":\"listen\",\"mode\":\"ask\",\"expectedConcepts\":[\"必要条件\",\"符号变化\"],",
+          "\"partialHits\":[],\"missingConcepts\":[\"必要条件\",\"符号变化\"],\"errorType\":\"misconception\",",
+          "\"scaffoldLevel\":1,\"rStage\":\"R4\",\"masteryDeltas\":[],",
+          "\"confidence\":0.89,\"evidence\":[\"驻点只是极值点的必要条件\",\"学生答导数为零就是极值点\"],\"accepted\":false}"
+        ],
+        "total_tokens": 235
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "mode": "ask",
+        "replaced": false,
+        "reveal_plan_equals": [1, 2],
+        "expect_sse_deltas": true,
+        "forbid_answer_leak": true,
+        "speech_contains": ["斜率正负号"],
+        "speech_not_contains": ["<think>", "</think>", "防泄题", "必要条件"],
+        "delta_not_contains": ["<think>", "</think>", "必要条件"]
+      }
+    },
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": false,
+      "request": {
+        "course_id": "cassette-calc-02",
+        "course_name": "高数 · 导数与极值",
+        "subject_category": "理科 · 数理化生",
+        "step_index": 0,
+        "step_count": 3,
+        "mode": "explain",
+        "section_title": "驻点左右导数变号判定",
+        "question": "某点一阶导数等于零，能直接判定它是极值点吗？",
+        "expected_keywords": ["必要条件", "符号变化"],
+        "material_excerpt": "一阶导数为零的驻点只是极值点的必要条件，而非充分条件。必须进一步检查驻点左右两侧导数的符号变化。",
+        "student_answer": "",
+        "attempt_count": 1
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "raw_text": "<think>讲解模式严禁判分，只做微讲解与板书。</think>\n```json\n{\"speech\":\"\\u003cthink\\u003e二次确认不要漏词\\u003c/think\\u003e我们先把驻点和极值点切开：斜率踩刹车归零只说明停了一瞬，是不是山顶还得看两侧坡度是否由升转降。你先说左侧升右侧也升会怎样？\",\"boardLines\":[\"1. 驻点：切线水平\",\"2. 山顶/谷底：左右坡度必须换号\",\"3. ❓思考：左升右升还是极值吗？\"],\"boardAction\":{\"lines\":[\"1. 驻点：切线水平\",\"2. 山顶/谷底：左右坡度必须换号\",\"3. ❓思考：左升右升还是极值吗？\"],\"revealIndex\":1,\"highlightLineIndexes\":[1],\"emphasisTerms\":[\"左右坡度\"],\"strikeLineIndexes\":[]},\"nextAction\":\"listen\",\"mode\":\"explain\",\"expectedConcepts\":[\"必要条件\",\"符号变化\"],\"partialHits\":[],\"missingConcepts\":[],\"errorType\":\"none\",\"scaffoldLevel\":0,\"rStage\":\"R2\",\"masteryDeltas\":[{\"nodeID\":\"stationary\",\"state\":\"mastered\"}],\"confidence\":0.92,\"evidence\":[\"必须进一步检查驻点左右两侧导数的符号变化\"],\"accepted\":true}\n```",
+        "total_tokens": 208
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "mode": "explain",
+        "mastery_deltas_empty": true,
+        "reveal_plan_equals": [1, 2, 3],
+        "evidence_contains": "guardian:stripped-think",
+        "speech_contains": ["驻点和极值点切开"],
+        "speech_not_contains": ["<think>", "二次确认不要漏词", "```"]
+      }
+    }
+  ]
+}

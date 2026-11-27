@@ -1,0 +1,113 @@
+{
+  "id": "04_error_gene_counterexample_probing",
+  "description": "错因基因 error_gene (>=2 次) 注入 Prompt 与反例验证引导（含因果反转与无依据兜底降级）",
+  "turns": [
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": false,
+      "request": {
+        "course_id": "cassette-gene-04",
+        "course_name": "文科 · 民法善意取得",
+        "subject_category": "文科 · 政史地法",
+        "step_index": 1,
+        "step_count": 3,
+        "mode": "ask",
+        "question": "乙无权处分甲的手表并低价卖给知情的丙，丙能主张善意取得吗？",
+        "expected_keywords": ["善意不知情", "合理价格有偿"],
+        "material_excerpt": "善意取得要求受让人受让时出于善意不知情、以合理的价格有偿转让，且动产已交付或不动产已登记。",
+        "student_answer": "只要东西拿到手了就能成立善意取得吧",
+        "attempt_count": 1,
+        "error_gene": {
+          "causal_reversal": 3,
+          "missing_premise": 1
+        }
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "json_body": {
+          "speech": "慢一点！你之前在「因果方向颠倒」上已经踩过三次坑了。拿个反例测一下：如果丙明知手表是偷来的，还用一块钱买走，只完成交付就能反转成合法取得吗？",
+          "boardLines": [
+            "善意取得 · 错因预警复核",
+            "⚠️ 高频错因：因果方向颠倒 (3次)",
+            "反例检验：1元明知赃物 + 已交付 = ?"
+          ],
+          "nextAction": "listen",
+          "mode": "ask",
+          "expectedConcepts": ["善意不知情", "合理价格有偿"],
+          "partialHits": [],
+          "missingConcepts": ["善意不知情", "合理价格有偿"],
+          "errorType": "reversed_causality",
+          "scaffoldLevel": 1,
+          "rStage": "R4",
+          "masteryDeltas": [],
+          "confidence": 0.91,
+          "evidence": ["受让时出于善意不知情、以合理的价格有偿转让", "学生仅提交付跳过前提要件"],
+          "accepted": false
+        },
+        "total_tokens": 204
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "mode": "ask",
+        "replaced": false,
+        "reveal_plan_equals": [1, 2, 3],
+        "forbid_answer_leak": true,
+        "speech_contains": ["反例"],
+        "upstream_prompt_contains": ["causal_reversal=3", "因果方向颠倒", "反例"]
+      }
+    },
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": false,
+      "request": {
+        "course_id": "cassette-gene-04",
+        "course_name": "文科 · 民法善意取得",
+        "subject_category": "文科 · 政史地法",
+        "step_index": 2,
+        "step_count": 3,
+        "mode": "ask",
+        "question": "乙无权处分甲的手表并按市场价卖给不知情的丙，丙能善意取得吗？",
+        "expected_keywords": ["善意不知情", "合理价格有偿"],
+        "material_excerpt": "善意取得要求受让人受让时出于善意不知情、以合理的价格有偿转让，且动产已交付或不动产已登记。",
+        "student_answer": "我觉得算吧，但说不清原因",
+        "attempt_count": 2,
+        "error_gene": {
+          "concept_confusion": 2
+        }
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "json_body": {
+          "speech": "对，你答对了，直接进下一题。",
+          "boardLines": ["过关"],
+          "nextAction": "advance",
+          "mode": "ask",
+          "expectedConcepts": ["善意不知情", "合理价格有偿"],
+          "partialHits": [],
+          "missingConcepts": [],
+          "errorType": "none",
+          "scaffoldLevel": 0,
+          "rStage": "R3",
+          "masteryDeltas": [{"nodeID": "good-faith", "state": "mastered"}],
+          "confidence": 0.95,
+          "evidence": [],
+          "accepted": true
+        },
+        "total_tokens": 92
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "mode": "ask",
+        "replaced": true,
+        "reveal_plan_non_empty": true,
+        "evidence_contains": "error-gene:concept_confusion:2",
+        "speech_contains": ["反例"],
+        "upstream_prompt_contains": ["concept_confusion=2", "核心概念混淆"]
+      }
+    }
+  ]
+}

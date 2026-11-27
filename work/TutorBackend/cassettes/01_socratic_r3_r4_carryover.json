@@ -1,0 +1,122 @@
+{
+  "id": "01_socratic_r3_r4_carryover",
+  "description": "正常苏格拉底多轮追问 + R4 半对顺势追问闭环 (OpenAI JSON + SSE 流式续接)",
+  "turns": [
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": false,
+      "carry_prior_state": false,
+      "request": {
+        "course_id": "cassette-redis-01",
+        "course_name": "编程 · Redis 双写一致性",
+        "subject_category": "计算机与编程",
+        "step_index": 1,
+        "step_count": 4,
+        "mode": "ask",
+        "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+        "expected_keywords": ["幂等", "写多读少"],
+        "material_excerpt": "Cache Aside 模式先更新数据库再删除缓存。删除缓存具有天然幂等性，在写多读少场景下还能避免并发覆盖和白算没人读的新值。",
+        "student_answer": "因为删除缓存是幂等的，重复删也不怕乱",
+        "attempt_count": 1
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "json_body": {
+          "speech": "你抓准了「幂等」这一半，重复删确实不怕状态写乱。如果此时连续写十次库却几乎没人查缓存，直接更新和只删掉相比多付出了什么代价？",
+          "boardLines": [
+            "Redis 双写一致性 · R4 顺势追问",
+            "✓ 已锁定：删除操作具备幂等性",
+            "? 待推演：高频写入 + 低频读取的更新代价"
+          ],
+          "boardAction": {
+            "lines": [
+              "Redis 双写一致性 · R4 顺势追问",
+              "✓ 已锁定：删除操作具备幂等性",
+              "? 待推演：高频写入 + 低频读取的更新代价"
+            ],
+            "revealIndex": 2,
+            "highlightLineIndexes": [1],
+            "emphasisTerms": ["幂等", "高频写入"],
+            "strikeLineIndexes": []
+          },
+          "nextAction": "listen",
+          "mode": "ask",
+          "expectedConcepts": ["幂等", "写多读少"],
+          "partialHits": ["幂等"],
+          "missingConcepts": ["写多读少"],
+          "errorType": "partial",
+          "scaffoldLevel": 1,
+          "rStage": "R4",
+          "masteryDeltas": [{"nodeID": "cache-aside", "state": "learning"}],
+          "confidence": 0.91,
+          "evidence": ["删除缓存具有天然幂等性", "学生已答出幂等，尚未补齐写入读写比场景代价"],
+          "accepted": false
+        },
+        "total_tokens": 196
+      },
+      "expect": {
+        "accepted": false,
+        "next_action": "listen",
+        "r_stage": "R4",
+        "mode": "ask",
+        "replaced": false,
+        "partial_hits": ["幂等"],
+        "missing_concepts": ["写多读少"],
+        "reveal_plan_non_empty": true,
+        "reveal_plan_equals": [1, 2, 3],
+        "forbid_answer_leak": true,
+        "speech_not_contains": ["写多读少", "<think>"],
+        "upstream_prompt_contains": ["R4", "幂等"]
+      }
+    },
+    {
+      "endpoint": "/v1/lesson/turn",
+      "stream": true,
+      "carry_prior_state": true,
+      "request": {
+        "course_id": "cassette-redis-01",
+        "course_name": "编程 · Redis 双写一致性",
+        "subject_category": "计算机与编程",
+        "step_index": 1,
+        "step_count": 4,
+        "mode": "ask",
+        "question": "为什么改完数据库后选择删缓存，而不是直接更新缓存？",
+        "expected_keywords": ["幂等", "写多读少"],
+        "material_excerpt": "Cache Aside 模式先更新数据库再删除缓存。删除缓存具有天然幂等性，在写多读少场景下还能避免并发覆盖和白算没人读的新值。",
+        "dialogue_history": [
+          {"role": "tutor", "content": "为什么改完数据库后选择删缓存，而不是直接更新缓存？"},
+          {"role": "student", "content": "因为删除缓存是幂等的，重复删也不怕乱"}
+        ],
+        "student_answer": "写多读少的时候直接更新缓存会一直白算新值，还容易并发覆盖",
+        "attempt_count": 2
+      },
+      "upstream_response": {
+        "protocol": "openai",
+        "status": 200,
+        "sse_chunks": [
+          "{\"speech\":\"很漂亮！结合上一轮的幂等性，你这次把「写多读少」",
+          "下白算新值和并发覆盖全扣上了。我们顺着这个结论进入下一节。",
+          "\",\"boardLines\":[\"Redis 双写 · 完整过关\",\"✓ 幂等 + 写多读少省算力\"],",
+          "\"boardAction\":{\"lines\":[\"Redis 双写 · 完整过关\",\"✓ 幂等 + 写多读少省算力\"],",
+          "\"revealIndex\":2,\"highlightLineIndexes\":[0,1],\"emphasisTerms\":[\"幂等\",\"写多读少\"],\"strikeLineIndexes\":[]},",
+          "\"nextAction\":\"advance\",\"mode\":\"ask\",\"expectedConcepts\":[\"幂等\",\"写多读少\"],",
+          "\"partialHits\":[\"幂等\",\"写多读少\"],\"missingConcepts\":[],\"errorType\":\"none\",",
+          "\"scaffoldLevel\":0,\"rStage\":\"R6\",\"masteryDeltas\":[{\"nodeID\":\"cache-aside\",\"state\":\"learning\"}],",
+          "\"confidence\":0.94,\"evidence\":[\"写多读少场景下还能避免并发覆盖和白算没人读的新值\",\"两轮分别答出幂等与写多读少\"],\"accepted\":true}"
+        ],
+        "total_tokens": 212
+      },
+      "expect": {
+        "accepted": true,
+        "next_action": "advance",
+        "mode": "ask",
+        "replaced": false,
+        "reveal_plan_equals": [1, 2],
+        "expect_sse_deltas": true,
+        "speech_contains": ["写多读少"],
+        "upstream_prompt_contains": ["幂等", "写多读少"]
+      }
+    }
+  ]
+}
