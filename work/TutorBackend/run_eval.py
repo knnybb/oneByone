@@ -31,6 +31,8 @@ from pedagogy import (
     evaluate_keywords_detailed,
     filter_meaningful_keywords,
     is_speech_friendly,
+    lint_compiled_node,
+    lint_compiled_nodes,
 )
 from server import TutorBackendHandler, _is_safe_upstream_url, guardian_validate
 
@@ -304,6 +306,8 @@ def run_single_turn_case(
         "recent_partial_hits": prior_partial_hits or [],
         "recent_missing_concepts": prior_missing or [],
     }
+    if case.get("rubric_points"):
+        payload["rubric_points"] = case["rubric_points"]
     status, res = http_json(f"{base}/v1/lesson/turn", method="POST", payload=payload, token=token)
     assert status == 200, f"{case['id']} returned HTTP {status}: {res}"
     return res
@@ -341,6 +345,29 @@ def assert_turn_expectations(case: dict, turn_spec: dict, res: dict) -> None:
         )
     if "expect_error_type" in turn_spec:
         assert res["errorType"] == turn_spec["expect_error_type"], f"{tag} errorType {res['errorType']}"
+    if "expect_error_type_not" in turn_spec:
+        assert res["errorType"] != turn_spec["expect_error_type_not"], f"{tag} forbidden errorType {res['errorType']}"
+    if "expect_answer_quality" in turn_spec:
+        actual_q = (res.get("judgeMeta") or {}).get("answerQuality")
+        assert actual_q == turn_spec["expect_answer_quality"], f"{tag} answerQuality {actual_q} != {turn_spec['expect_answer_quality']}"
+    if "expect_state_directive" in turn_spec:
+        assert res.get("stateDirective") == turn_spec["expect_state_directive"], (
+            f"{tag} stateDirective {res.get('stateDirective')} != {turn_spec['expect_state_directive']}"
+        )
+    if "expect_r6_attribution" in turn_spec:
+        assert res.get("r6Attribution") == turn_spec["expect_r6_attribution"], (
+            f"{tag} r6Attribution {res.get('r6Attribution')} != {turn_spec['expect_r6_attribution']}"
+        )
+    if "expect_scaffolded_pass" in turn_spec:
+        assert bool(res.get("scaffoldedPass")) is bool(turn_spec["expect_scaffolded_pass"]), (
+            f"{tag} scaffoldedPass {res.get('scaffoldedPass')}"
+        )
+    if "expect_enqueue_r1_blind" in turn_spec:
+        assert bool(res.get("enqueueR1Blind")) is bool(turn_spec["expect_enqueue_r1_blind"]), (
+            f"{tag} enqueueR1Blind {res.get('enqueueR1Blind')}"
+        )
+    if turn_spec.get("expect_board_empty"):
+        assert (res.get("boardLines") or []) == [], f"{tag} expected empty boardLines, got {res.get('boardLines')}"
     if "expect_replaced" in turn_spec:
         assert bool(res["replaced"]) is bool(turn_spec["expect_replaced"]), f"{tag} replaced {res['replaced']}"
     if "expect_evidence_contains" in turn_spec:
@@ -642,11 +669,122 @@ def verify_cors_and_web_html(base: str, strict_web_html: bool = False) -> tuple[
         "revealPlan",
         "recap",
         "verify_predictions",
+        "openArticleCompilerModal",
+        "feynman_closed_book",
+        "今日已修正盲区",
     )
     missing = [tok for tok in required_tokens if tok not in html_text]
     assert not missing, f"Web HTML missing Round 5 protocol tokens: {missing}"
     assert "errorGeneLabels" in html_text or "error_gene" in html_text, "Web HTML missing error_gene protocol wiring"
     return "cors=OK", "web_html=OK"
+
+
+def verify_compiler_pass4_and_linter_gate(base: str, token: str) -> str:
+    """Verify Pass 4 deterministic linter rules and single-retry rewrite via /v1/lesson/plan."""
+    sample_rubric = [
+        {"id": "p1", "claim": "并发读击穿到旧库", "required_logic": "先删缓存窗口内读请求穿透查库"},
+        {"id": "p2", "claim": "旧值覆盖新缓存", "required_logic": "慢写回把旧值写进缓存覆盖新数据"},
+    ]
+    closed_node = {
+        "node_id": "n-1",
+        "hidden_topic_label": "缓存双写顺序",
+        "try_first_prompt": "是不是先更新数据库再删除缓存就一定没问题？",
+        "board_lines": ["先删缓存窗口", "并发读穿透旧库", "慢写覆盖新值"],
+        "rubric_points": sample_rubric,
+        "common_traps": [{"type": "reversed_causality", "pattern": "先删后改"}],
+        "r5_verify_twist": "如果删缓存请求超时丢失了怎么办？",
+    }
+    assert any(i["code"] == "closed_yes_no_prompt" for i in lint_compiled_node(closed_node)), (
+        "Pass 4 failed to block closed yes/no prompt"
+    )
+
+    leak_node = {
+        **closed_node,
+        "try_first_prompt": "当出现并发读击穿到旧库的时候，为什么紧接着发生旧值覆盖新缓存？",
+    }
+    assert any(i["code"] == "prompt_leaks_rubric" for i in lint_compiled_node(leak_node)), (
+        "Pass 4 failed to block answer leak"
+    )
+
+    out_of_bounds_node = {
+        **closed_node,
+        "try_first_prompt": "某次商品改价恰好遇上秒杀流量，为什么线上缓存却稳定停留在了昨天旧价格？",
+        "rubric_points": [{"id": "p1", "claim": "唯一要点", "required_logic": "只有1条越界"}],
+        "board_lines": [],
+    }
+    oob_codes = {i["code"] for i in lint_compiled_node(out_of_bounds_node)}
+    assert "rubric_count_out_of_bounds" in oob_codes, f"Expected rubric_count_out_of_bounds, got {oob_codes}"
+    assert "board_lines_out_of_bounds" in oob_codes, f"Expected board_lines_out_of_bounds, got {oob_codes}"
+    bundle_check = lint_compiled_nodes([closed_node, leak_node])
+    assert not bundle_check["passed"] and not bundle_check["node_count_ok"], "Bundle <3 nodes must fail Pass 4"
+
+    mock_queue = [
+        {"status": 200, "json_body": {"causal_chains": [
+            {"chain_id": "c1", "topic_label": "双写时序", "premise": "高并发读写交错", "mechanism": "先改库后删缓存", "outcome": "真值先落盘", "failure_boundary": "先删缓存窗口被并发读倒灌"},
+            {"chain_id": "c2", "topic_label": "缓存穿透", "premise": "不存在Key高频攻击", "mechanism": "布隆过滤器前置拦截", "outcome": "保护数据库免被打穿", "failure_boundary": "布隆只支持低频误判不支持轻易删除"},
+            {"chain_id": "c3", "topic_label": "延迟双删补偿", "premise": "主从复制存在滞后", "mechanism": "Canal 订阅 binlog 异步重删", "outcome": "最终收敛一致", "failure_boundary": "纯靠固定 sleep 无法适配长尾抖动"},
+        ]}},
+        {"status": 200, "json_body": {"traps": [
+            {"chain_id": "c1", "concept_confusion": "混淆读更新与删缓存", "reversed_causality": "认为先删最干净", "keyword_stuffing": "只背最终一致性"},
+            {"chain_id": "c2", "concept_confusion": "混淆雪崩击穿穿透", "reversed_causality": "以为布隆说存在就100%存在", "keyword_stuffing": "只背位图哈希"},
+            {"chain_id": "c3", "concept_confusion": "把MQ补偿和强一致画等号", "reversed_causality": "忽略主从延迟窗口", "keyword_stuffing": "只背 Canal 名词"},
+        ]}},
+        {"status": 200, "json_body": {"nodes": [
+            closed_node,
+            {
+                "node_id": "n-2",
+                "hidden_topic_label": "缓存穿透",
+                "try_first_prompt": "恶意请求反复查询库中根本不存在的负数订单号，Redis 为什么完全拦不住直接把库压垮？",
+                "board_lines": ["恶意查询 -1 -> 缓存未命中", "直接透传 DB -> 仍未命中", "每次请求反复打满 DB 连接"],
+                "rubric_points": [
+                    {"id": "p1", "claim": "不存在Key反复穿库", "required_logic": "库里没有就无法靠常规写回填充缓存"},
+                    {"id": "p2", "claim": "布隆或空值前置拦截", "required_logic": "用位图判定一定不存在或设极短空值"},
+                ],
+                "common_traps": [{"type": "concept_confusion", "pattern": "混淆热点Key过期击穿与不存在Key穿透"}],
+                "r5_verify_twist": "如果布隆过滤器说某个新注册用户不存在，一定绝对可信吗？",
+            },
+            {
+                "node_id": "n-3",
+                "hidden_topic_label": "异步补偿边界",
+                "try_first_prompt": "如果数据库改完后删缓存这一步恰好网络抖动失败，为什么只靠固定 sleep 二删依然会在高负载时留脏？",
+                "board_lines": ["写DB成功 -> 删缓存超时", "主从同步慢于 sleep 时间", "需要 binlog 重试确认收口"],
+                "rubric_points": [
+                    {"id": "p1", "claim": "固定休眠不可靠", "required_logic": "主从同步延迟波动超出固定等待窗口"},
+                    {"id": "p2", "claim": "binlog 异步重删", "required_logic": "靠消息重试实现至少一次幂等删除"},
+                ],
+                "common_traps": [{"type": "keyword_stuffing", "pattern": "只背 Canal 名字不讲幂等重删"}],
+                "r5_verify_twist": "消息队列消费删缓存本身也会失败，如何避免丢消息？",
+            },
+        ]}},
+        {"status": 200, "json_body": {"nodes": [
+            {
+                "node_id": "n-1",
+                "hidden_topic_label": "缓存双写顺序",
+                "try_first_prompt": "秒杀改价瞬间有写请求先抹掉外层缓存、后落盘数据库，这微秒空窗里新进来的查价请求怎么惹祸？",
+                "board_lines": ["写T1: 清缓存", "读T2: 穿库拿老价回写", "结果: 新价被老价盖死"],
+                "rubric_points": sample_rubric,
+                "common_traps": [{"type": "reversed_causality", "pattern": "先删后改"}],
+                "r5_verify_twist": "如果删缓存请求超时丢失了怎么办？",
+            }
+        ]}},
+    ]
+    with _MockGateway(queue=mock_queue) as gw:
+        code, compiled = http_json(
+            f"{base}/v1/lesson/plan",
+            method="POST",
+            payload={
+                "material_title": "Redis 并发一致性 4-Pass 编译验证",
+                "material_text": "并发先删缓存后更新数据库会产生读回填脏数据窗口；不存在Key会导致缓存穿透；binlog补偿保障删除到达。" * 30,
+            },
+            token=token,
+        )
+    assert code == 200, f"4-pass plan compile HTTP {code}: {compiled}"
+    assert compiled["source"] == "llm" and not compiled["degraded"], f"4-pass plan unexpected source/degraded: {compiled}"
+    assert len(gw.calls) == 4, f"Expected 4 LLM calls (3 passes + 1 rewrite), got {len(gw.calls)}"
+    assert compiled["compiler_trace"]["rewrite_attempts"] == 1
+    assert compiled["compiler_trace"]["lint_passed"] is True
+    assert 3 <= len(compiled.get("nodes") or []) <= 5
+    return "adversarial_compiler_linter=OK"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -696,8 +834,13 @@ def main(argv: list[str] | None = None) -> int:
         # 3. Multi-turn / mock-gateway / non-grading cases
         multi_passed = 0
         for case in multi:
+            mock_queue = case.get("mock_gateway_queue")
             mock_reply = case.get("mock_gateway_reply")
-            context_manager = _MockGateway(mock_reply) if mock_reply else None
+            context_manager = (
+                _MockGateway(queue=[{"status": 200, "json_body": item} for item in mock_queue])
+                if mock_queue
+                else (_MockGateway(mock_reply) if mock_reply else None)
+            )
             try:
                 if context_manager is not None:
                     context_manager.__enter__()
@@ -861,6 +1004,9 @@ def main(argv: list[str] | None = None) -> int:
         # 8c. CORS preflight (Origin: null / localhost) & lightweight Web HTML protocol check
         cors_note, web_html_note = verify_cors_and_web_html(base, strict_web_html=args.strict_web_html)
 
+        # 8d. Pass 4 Linter + 4-Pass Adversarial Compiler single-rewrite contract
+        compiler_note = verify_compiler_pass4_and_linter_gate(base, token)
+
         # 9. Optional live LLM smoke (never part of the offline gate)
         live_note = "live=skipped"
         live_cases = [c for c in cases if c.get("live_only")]
@@ -880,7 +1026,7 @@ def main(argv: list[str] | None = None) -> int:
             f"cases={len(cases)} avg_latency_ms={avg_ms:.2f} first_sse_delta_ms={first_delta_ms:.1f} "
             f"plan_steps={len(plan['steps'])} guardian=OK sse=OK plan=OK "
             f"cassette=OK cassette_files={cassette_files} cassette_turns={cassette_turns} "
-            f"{cors_note} {web_html_note} security_and_logical_delete=OK {live_note}"
+            f"{cors_note} {web_html_note} {compiler_note} security_and_logical_delete=OK {live_note}"
         )
         return 0
     finally:

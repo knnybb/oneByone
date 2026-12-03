@@ -46,6 +46,7 @@ if _MODULE_DIR not in sys.path:
     sys.path.insert(0, _MODULE_DIR)
 
 from pedagogy import (  # noqa: E402
+    ADVERSARIAL_COMPILER_VERSION,
     ERROR_GENE_LABELS,
     LESSON_PLAN_SCHEMA_VERSION,
     PLAN_SPOKEN_MAX_CHARS,
@@ -54,7 +55,12 @@ from pedagogy import (  # noqa: E402
     append_unique_tag as _append_unique_tag,
     apply_judge_verdict,
     as_str_list as _as_str_list,
+    assemble_compiled_plan,
     build_chat_messages,
+    build_compiler_pass1_messages,
+    build_compiler_pass2_messages,
+    build_compiler_pass3_messages,
+    build_compiler_pass4_repair_messages,
     build_error_gene_labels,
     build_fast_judge_messages,
     build_lesson_plan,
@@ -65,6 +71,9 @@ from pedagogy import (  # noqa: E402
     classify_fast_filter,
     coerce_bool as _coerce_bool,
     coerce_confidence as _coerce_confidence,
+    compile_lesson_plan_offline,
+    compiler_pass2_trap_miner_offline,
+    compiler_pass3_codegen_offline,
     detect_classroom_intent as _detect_classroom_intent,
     evaluate_keywords as _evaluate_keywords,
     evaluate_keywords_detailed,
@@ -74,10 +83,14 @@ from pedagogy import (  # noqa: E402
     is_speech_friendly,
     is_speech_leaking_answer,
     is_valid_judge_payload,
+    lint_compiled_nodes,
     merge_llm_plan,
+    normalize_rubric_points,
+    repair_compiled_node_deterministic,
     resolve_r_stage,
     resolve_turn_mode,
     sanitize_board_action,
+    sanitize_compiled_node,
     sanitize_reveal_plan,
     scripted_mode_turn,
     scripted_turn_decide,
@@ -770,33 +783,58 @@ def _prepare_three_tier_payload(
     on_status: Callable[[dict[str, str]], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run 5ms fast-filter and, for substantive answers with API Key, mandatory Prompt B Judge."""
-    if not _coerce_bool(payload.get("three_tier"), default=True):
-        return payload, {"fastFilterAction": "legacy-single-turn", "fastFilterReason": "three_tier=false", "judgeTokens": 0}
-    _, _, _, setup_err = _validate_gateway_setup(payload)
+    enriched_base = dict(payload)
+    if not _as_str_list(enriched_base.get("expected_keywords"), max_items=16):
+        claims = [p["claim"] for p in normalize_rubric_points(enriched_base)]
+        if claims:
+            enriched_base["expected_keywords"] = claims
+
+    if not _coerce_bool(enriched_base.get("three_tier"), default=True):
+        return enriched_base, {"fastFilterAction": "legacy-single-turn", "fastFilterReason": "three_tier=false", "judgeTokens": 0}
+    _, _, _, setup_err = _validate_gateway_setup(enriched_base)
     has_gateway = (setup_err == "")
-    fast = classify_fast_filter(payload, has_gateway=has_gateway)
+    fast = classify_fast_filter(enriched_base, has_gateway=has_gateway)
     trace: dict[str, Any] = {
         "fastFilterAction": fast["action"],
         "fastFilterReason": fast["reason"],
         "judgeTokens": 0,
     }
     if fast["action"] != "needs_judge":
-        return payload, trace
+        if has_gateway and fast["action"] == "meta" and fast["intent"] in {"analogy", "prereq", "feynman", "skip"}:
+            meta_map = {
+                "analogy": "request_analogy",
+                "prereq": "request_prereq",
+                "feynman": "request_feynman",
+                "skip": "skip",
+            }
+            mapped_meta = meta_map[fast["intent"]]
+            enriched_base["_state_decision"] = apply_judge_verdict(
+                enriched_base,
+                {
+                    "meta_intent": mapped_meta,
+                    "answer_quality": "meta_intent",
+                    "mastery_attribution": "meta_action",
+                    "matched_ids": [],
+                    "missing_ids": [],
+                    "misconceptions": [],
+                    "confidence": 0.92,
+                },
+            )
+        return enriched_base, trace
 
     if on_status is not None:
-        on_status({"phase": "judging", "message": "正在核对语义要件..."})
+        on_status({"phase": "judging", "message": "已提交 · 正在核对因果..."})
 
-    judge_raw, judge_err = call_fast_judge_gateway(payload)
+    judge_raw, judge_err = call_fast_judge_gateway(enriched_base)
     if judge_raw is None:
         trace["judgeFallbackReason"] = judge_err
-        return payload, trace
+        return enriched_base, trace
 
-    state_decision = apply_judge_verdict(payload, judge_raw)
-    enriched = dict(payload)
-    enriched["_state_decision"] = state_decision
+    state_decision = apply_judge_verdict(enriched_base, judge_raw)
+    enriched_base["_state_decision"] = state_decision
     trace["judgeTokens"] = int(judge_raw.get("_judge_tokens") or 0)
     trace["judgeModel"] = str(judge_raw.get("_judge_model") or "")
-    return enriched, trace
+    return enriched_base, trace
 
 
 def call_model_gateway(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
@@ -868,22 +906,25 @@ def call_model_gateway(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, 
     return None, last_reason
 
 
-def call_model_gateway_for_plan(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    """Ask the LLM to draft a lesson plan; any failure returns (None, reason) for rule fallback."""
-    base_url, api_key, is_anthropic, setup_err = _validate_gateway_setup(payload)
-    if setup_err:
-        return None, setup_err
-
-    candidates = _resolve_model_candidates(payload)
-    budget_sec = _resolve_timeout_sec(os.environ.get("GLM_TIMEOUT_SEC"))
-    deadline = time.monotonic() + budget_sec
-    sys_prompt, chat_messages = build_lesson_plan_messages(payload)
-
-    last_reason = "plan-gateway-unavailable"
+def _invoke_json_gateway_step(
+    *,
+    base_url: str,
+    api_key: str,
+    is_anthropic: bool,
+    candidates: list[str],
+    sys_prompt: str,
+    chat_messages: list[dict[str, str]],
+    max_tokens: int,
+    temperature: float,
+    deadline: float,
+    tag: str,
+) -> tuple[dict[str, Any] | None, str]:
+    """Execute one non-streaming JSON gateway step with shared error/budget handling."""
+    last_reason = f"{tag}-unavailable"
     for model in candidates:
         remaining = deadline - time.monotonic()
         if remaining < 0.8:
-            last_reason = f"plan-timeout-budget:{model}"
+            last_reason = f"{tag}-timeout-budget:{model}"
             break
         req = _build_gateway_request(
             base_url=base_url,
@@ -893,29 +934,30 @@ def call_model_gateway_for_plan(payload: dict[str, Any]) -> tuple[dict[str, Any]
             chat_messages=chat_messages,
             is_anthropic=is_anthropic,
             stream=False,
-            max_tokens=1400,
+            max_tokens=max_tokens,
+            temperature=temperature,
         )
         try:
             with _SAFE_OPENER.open(req, timeout=remaining) as resp:
                 raw_bytes = resp.read(MAX_UPSTREAM_JSON_BYTES + 1)
             if len(raw_bytes) > MAX_UPSTREAM_JSON_BYTES:
-                last_reason = f"plan-response-too-large:{model}"
+                last_reason = f"{tag}-response-too-large:{model}"
                 continue
             raw = json.loads(raw_bytes.decode("utf-8"))
             if not isinstance(raw, dict):
-                last_reason = f"plan-invalid-envelope:{model}"
+                last_reason = f"{tag}-invalid-envelope:{model}"
                 continue
             content, _tokens, err_tag = _extract_gateway_content_and_tokens(raw, is_anthropic)
             if content is None:
-                last_reason = f"plan-{err_tag}:{model}"
+                last_reason = f"{tag}-{err_tag}:{model}"
                 continue
             parsed = json.loads(extract_json_object(content))
             if not isinstance(parsed, dict):
-                last_reason = f"plan-non-object:{model}"
+                last_reason = f"{tag}-non-object:{model}"
                 continue
             return parsed, ""
         except urllib.error.HTTPError as exc:
-            last_reason = f"plan-http-{exc.code}:{model}"
+            last_reason = f"{tag}-http-{exc.code}:{model}"
             if exc.code in _FAST_FAIL_HTTP_CODES:
                 break
         except (
@@ -929,8 +971,260 @@ def call_model_gateway_for_plan(payload: dict[str, Any]) -> tuple[dict[str, Any]
             UnicodeDecodeError,
             json.JSONDecodeError,
         ) as exc:
-            last_reason = f"plan-fallback:{type(exc).__name__}:{model}"
+            last_reason = f"{tag}-fallback:{type(exc).__name__}:{model}"
     return None, last_reason
+
+
+def _normalize_pass1_chains(raw_chains: Any, fallback_chains: list[dict[str, str]]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    if isinstance(raw_chains, list):
+        for idx, item in enumerate(raw_chains[:5]):
+            if not isinstance(item, dict):
+                continue
+            premise = str(item.get("premise") or "").strip()
+            mech = str(item.get("mechanism") or "").strip()
+            outcome = str(item.get("outcome") or "").strip()
+            boundary = str(item.get("failure_boundary") or "").strip()
+            if not (premise and mech):
+                continue
+            out.append({
+                "chain_id": str(item.get("chain_id") or f"c{idx + 1}").strip() or f"c{idx + 1}",
+                "topic_label": str(item.get("topic_label") or f"核心节点 {idx + 1}").strip(),
+                "premise": premise,
+                "mechanism": mech,
+                "outcome": outcome or "维持机制预期结果",
+                "failure_boundary": boundary or "抽离前提条件后触发退化边界",
+            })
+    if not out:
+        return []
+    for fb in fallback_chains:
+        if len(out) >= 3:
+            break
+        out.append(dict(fb, chain_id=f"c{len(out) + 1}"))
+    return out[:5]
+
+
+def _normalize_pass2_traps(
+    raw_traps: Any,
+    chains: list[dict[str, str]],
+) -> dict[str, list[dict[str, str]]]:
+    offline_traps = compiler_pass2_trap_miner_offline(chains)
+    traps_by_chain: dict[str, list[dict[str, str]]] = {}
+    if isinstance(raw_traps, list):
+        for idx, item in enumerate(raw_traps):
+            if not isinstance(item, dict):
+                continue
+            cid = str(item.get("chain_id") or (chains[idx]["chain_id"] if idx < len(chains) else f"c{idx + 1}")).strip()
+            raw_list = item.get("common_traps")
+            cleaned: list[dict[str, str]] = []
+            if isinstance(raw_list, list):
+                for tr in raw_list[:4]:
+                    if isinstance(tr, dict) and str(tr.get("pattern") or "").strip():
+                        ttype = str(tr.get("type") or "concept_confusion").strip()
+                        if ttype not in {"concept_confusion", "reversed_causality", "keyword_stuffing"}:
+                            ttype = "concept_confusion"
+                        cleaned.append({"type": ttype, "pattern": str(tr["pattern"]).strip()})
+            if cleaned:
+                traps_by_chain[cid] = cleaned
+    for ch in chains:
+        cid = ch["chain_id"]
+        if cid not in traps_by_chain:
+            traps_by_chain[cid] = offline_traps[cid]
+    return traps_by_chain
+
+
+def compile_lesson_plan_via_gateway(
+    payload: dict[str, Any],
+    fallback_plan: dict[str, Any],
+    on_status: Callable[[dict[str, str]], None] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Run the 4-Pass Adversarial Curriculum Compiler over the LLM gateway with Pass 4 Linter + 1-retry rewrite."""
+    base_url, api_key, is_anthropic, setup_err = _validate_gateway_setup(payload)
+    if setup_err:
+        return None, setup_err
+
+    candidates = _resolve_model_candidates(payload)
+    per_step_budget = _resolve_timeout_sec(os.environ.get("GLM_TIMEOUT_SEC"))
+    deadline = time.monotonic() + max(per_step_budget * 2.5, 18.0)
+    material_title = str(payload.get("material_title") or payload.get("course_name") or "未命名资料").strip() or "未命名资料"
+    offline_nodes = list(fallback_plan.get("nodes") or [])
+
+    # Pass 1: Causal Distiller
+    if on_status is not None:
+        on_status({"phase": "pass1", "pass": "1/4", "message": "Pass 1/4 · 因果骨架提取 (Causal Distiller)..."})
+    p1_sys, p1_msgs = build_compiler_pass1_messages(payload)
+    parsed1, err1 = _invoke_json_gateway_step(
+        base_url=base_url,
+        api_key=api_key,
+        is_anthropic=is_anthropic,
+        candidates=candidates,
+        sys_prompt=p1_sys,
+        chat_messages=p1_msgs,
+        max_tokens=1200,
+        temperature=0.2,
+        deadline=deadline,
+        tag="plan-pass1",
+    )
+    if parsed1 is None:
+        return None, err1
+
+    # Backward compatibility for legacy single-shot mock gateways returning {"steps": [...]}
+    if "causal_chains" not in parsed1 and "nodes" not in parsed1 and isinstance(parsed1.get("steps"), list):
+        merged = merge_llm_plan(parsed1, fallback_plan)
+        merged["nodes"] = offline_nodes
+        merged["compiler_version"] = ADVERSARIAL_COMPILER_VERSION
+        merged["compiler_trace"] = {
+            "passes": [{"id": "legacy_single_pass", "status": "ok", "mode": "llm"}],
+            "node_count": len(offline_nodes),
+            "lint_passed": True,
+            "rewrite_attempts": 0,
+        }
+        return merged, ""
+
+    pass_logs: list[dict[str, Any]] = []
+    if "nodes" in parsed1 and "causal_chains" not in parsed1:
+        raw_nodes = parsed1.get("nodes") if isinstance(parsed1.get("nodes"), list) else []
+        nodes = [sanitize_compiled_node(n, idx) for idx, n in enumerate(raw_nodes[:5])]
+        pass_logs.append({"id": "pass1_causal_distiller", "status": "skipped", "mode": "direct_nodes"})
+        pass_logs.append({"id": "pass2_trap_miner", "status": "skipped", "mode": "direct_nodes"})
+        pass_logs.append({"id": "pass3_codegen", "status": "ok", "mode": "llm", "nodes": len(nodes)})
+    else:
+        offline_chains = [
+            {
+                "chain_id": f"c{idx + 1}",
+                "topic_label": str(n.get("hidden_topic_label") or f"节点 {idx + 1}"),
+                "premise": (n.get("rubric_points") or [{}])[0].get("claim", "前置条件"),
+                "mechanism": "核心机制控制状态流转",
+                "outcome": "保障系统一致性",
+                "failure_boundary": "抽离前提条件后触发失效边界",
+            }
+            for idx, n in enumerate(offline_nodes)
+        ]
+        chains = _normalize_pass1_chains(parsed1.get("causal_chains"), offline_chains)
+        if not chains:
+            return None, "plan-pass1-empty-chains"
+        pass_logs.append({"id": "pass1_causal_distiller", "status": "ok", "mode": "llm", "chains": len(chains)})
+
+        # Pass 2: Adversarial Trap Miner
+        if on_status is not None:
+            on_status({"phase": "pass2", "pass": "2/4", "message": "Pass 2/4 · 对抗性陷阱挖掘 (Trap Miner)..."})
+        p2_sys, p2_msgs = build_compiler_pass2_messages(chains, material_title)
+        parsed2, _err2 = _invoke_json_gateway_step(
+            base_url=base_url,
+            api_key=api_key,
+            is_anthropic=is_anthropic,
+            candidates=candidates,
+            sys_prompt=p2_sys,
+            chat_messages=p2_msgs,
+            max_tokens=1200,
+            temperature=0.25,
+            deadline=deadline,
+            tag="plan-pass2",
+        )
+        traps_by_chain = _normalize_pass2_traps(parsed2.get("traps") if isinstance(parsed2, dict) else None, chains)
+        pass_logs.append({
+            "id": "pass2_trap_miner",
+            "status": "ok",
+            "mode": "llm" if isinstance(parsed2, dict) and parsed2.get("traps") else "deterministic-fallback",
+            "trap_groups": len(traps_by_chain),
+        })
+
+        # Pass 3: Curriculum Codegen
+        if on_status is not None:
+            on_status({"phase": "pass3", "pass": "3/4", "message": "Pass 3/4 · 可运行节点 IR 合成 (Codegen)..."})
+        p3_sys, p3_msgs = build_compiler_pass3_messages(chains, traps_by_chain, material_title)
+        parsed3, _err3 = _invoke_json_gateway_step(
+            base_url=base_url,
+            api_key=api_key,
+            is_anthropic=is_anthropic,
+            candidates=candidates,
+            sys_prompt=p3_sys,
+            chat_messages=p3_msgs,
+            max_tokens=1600,
+            temperature=0.2,
+            deadline=deadline,
+            tag="plan-pass3",
+        )
+        raw_nodes = parsed3.get("nodes") if isinstance(parsed3, dict) and isinstance(parsed3.get("nodes"), list) else []
+        if raw_nodes:
+            nodes = [sanitize_compiled_node(n, idx) for idx, n in enumerate(raw_nodes[:5])]
+            pass_logs.append({"id": "pass3_codegen", "status": "ok", "mode": "llm", "nodes": len(nodes)})
+        else:
+            nodes = compiler_pass3_codegen_offline(chains, traps_by_chain, material_title)
+            pass_logs.append({"id": "pass3_codegen", "status": "fallback", "mode": "deterministic", "nodes": len(nodes)})
+
+    # Pass 4: Zero-Token Static Pedagogy Linter + at most 1 local rewrite
+    if on_status is not None:
+        on_status({"phase": "pass4", "pass": "4/4", "message": "Pass 4/4 · 静态门禁体检 (Pedagogy Linter)..."})
+    lint_before = lint_compiled_nodes(nodes)
+    rewrite_attempts = 0
+    if not lint_before["passed"]:
+        rewrite_attempts = 1
+        defective_ids = set(lint_before["issues_by_node"].keys())
+        defective_nodes = [n for n in nodes if n["node_id"] in defective_ids] or list(nodes)
+        p4_sys, p4_msgs = build_compiler_pass4_repair_messages(defective_nodes, lint_before["issues_by_node"])
+        parsed4, _err4 = _invoke_json_gateway_step(
+            base_url=base_url,
+            api_key=api_key,
+            is_anthropic=is_anthropic,
+            candidates=candidates,
+            sys_prompt=p4_sys,
+            chat_messages=p4_msgs,
+            max_tokens=1400,
+            temperature=0.1,
+            deadline=deadline,
+            tag="plan-pass4",
+        )
+        if isinstance(parsed4, dict) and isinstance(parsed4.get("nodes"), list):
+            rewritten = [sanitize_compiled_node(n, idx) for idx, n in enumerate(parsed4["nodes"][:5])]
+            by_id = {rn["node_id"]: rn for rn in rewritten if rn.get("node_id")}
+            merged_nodes: list[dict[str, Any]] = []
+            for idx, orig in enumerate(nodes):
+                if orig["node_id"] in by_id:
+                    merged_nodes.append(by_id[orig["node_id"]])
+                elif idx < len(rewritten) and not lint_before["node_count_ok"]:
+                    merged_nodes.append(rewritten[idx])
+                else:
+                    merged_nodes.append(orig)
+            if not lint_before["node_count_ok"] and len(rewritten) >= 3:
+                merged_nodes = rewritten[:5]
+            nodes = merged_nodes
+
+    # Final deterministic guarantee so Pass 4 post-condition always holds (3-5 nodes, zero lint errors)
+    for fb in offline_nodes:
+        if len(nodes) >= 3:
+            break
+        nodes.append(dict(fb))
+    nodes = nodes[:5]
+    lint_mid = lint_compiled_nodes(nodes)
+    final_nodes = [
+        repair_compiled_node_deterministic(n, offline_nodes[idx % max(1, len(offline_nodes))] if offline_nodes else None, idx)
+        if n["node_id"] in lint_mid["issues_by_node"]
+        else n
+        for idx, n in enumerate(nodes)
+    ]
+    lint_after = lint_compiled_nodes(final_nodes)
+    pass_logs.append({
+        "id": "pass4_pedagogy_linter",
+        "status": "passed" if lint_after["passed"] else "repaired",
+        "mode": "zero-token-static",
+        "initial_issues": len(lint_before["all_issues"]),
+        "rewrite_attempts": rewrite_attempts,
+        "final_passed": lint_after["passed"],
+    })
+    trace = {
+        "passes": pass_logs,
+        "node_count": len(final_nodes),
+        "lint_passed": lint_after["passed"],
+        "rewrite_attempts": rewrite_attempts,
+    }
+    return assemble_compiled_plan(final_nodes, payload, source="llm", compiler_trace=trace), ""
+
+
+def call_model_gateway_for_plan(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """Run the 4-Pass Adversarial Compiler over LLM gateway; failures return (None, reason)."""
+    fallback_plan = compile_lesson_plan_offline(payload)
+    return compile_lesson_plan_via_gateway(payload, fallback_plan)
 
 
 def call_model_gateway_stream(
@@ -948,7 +1242,9 @@ def call_model_gateway_stream(
     deadline = time.monotonic() + budget_sec
     sys_prompt, chat_messages = build_chat_messages(payload)
 
-    expected = _as_str_list(payload.get("expected_keywords"), max_items=16)
+    expected = _as_str_list(payload.get("expected_keywords"), max_items=16) or [
+        p["claim"] for p in normalize_rubric_points(payload)
+    ]
     prior_hits = _as_str_list(
         payload.get("recent_partial_hits") or payload.get("recentPartialHits"),
         max_items=16,
@@ -984,7 +1280,10 @@ def call_model_gateway_stream(
         reported_tokens = 0
 
         state_decision = payload.get("_state_decision")
-        is_valve_unlock = isinstance(state_decision, dict) and state_decision.get("valveStage") == "scaffolded_pass_unlock"
+        is_valve_unlock = isinstance(state_decision, dict) and (
+            state_decision.get("valveStage") == "scaffolded_pass_unlock"
+            or state_decision.get("stateDirective") == "fuse_3rd_fail"
+        )
 
         def _maybe_emit(new_chunk: str) -> None:
             nonlocal leak_detected
@@ -1465,25 +1764,63 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
             self._send_json(err_code, {"error": err_msg})
             return
 
-        # Rule-based plan always exists, so the endpoint never returns 500.
-        fallback_plan = build_lesson_plan(payload)
+        accept_header = (self.headers.get("Accept") or "").lower()
+        wants_stream = _coerce_bool(payload.get("stream"), default=False) or ("text/event-stream" in accept_header)
+        if wants_stream:
+            self.close_connection = True
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def _on_status(status_obj: dict[str, str]) -> None:
+            if wants_stream:
+                self._write_sse_event("status", status_obj)
+
+        # Deterministic 4-Pass compiler always exists, so the endpoint never returns 500.
+        fallback_plan = compile_lesson_plan_offline(payload)
         plan = fallback_plan
         reason = ""
         used_llm = False
         try:
-            gateway_turn, reason = call_model_gateway_for_plan(payload)
-            if isinstance(gateway_turn, dict):
-                plan = merge_llm_plan(gateway_turn, fallback_plan)
+            compiled, reason = compile_lesson_plan_via_gateway(
+                payload,
+                fallback_plan,
+                on_status=_on_status if wants_stream else None,
+            )
+            if isinstance(compiled, dict):
+                plan = compiled
                 used_llm = plan.get("source") == "llm"
         except Exception as exc:  # noqa: BLE001 - plan endpoint must degrade, never fail
             reason = f"plan-llm-error:{type(exc).__name__}"
 
+        if wants_stream and not used_llm:
+            for pass_info in (
+                {"phase": "pass1", "pass": "1/4", "message": "Pass 1/4 · 因果骨架提取（离线确定性引擎）"},
+                {"phase": "pass2", "pass": "2/4", "message": "Pass 2/4 · 对抗性陷阱挖掘"},
+                {"phase": "pass3", "pass": "3/4", "message": "Pass 3/4 · 可运行节点 IR 合成"},
+                {"phase": "pass4", "pass": "4/4", "message": "Pass 4/4 · 静态门禁体检通过"},
+            ):
+                _on_status(pass_info)
+
         plan["schemaVersion"] = LESSON_PLAN_SCHEMA_VERSION
+        plan["compiler_version"] = ADVERSARIAL_COMPILER_VERSION
         plan["degraded"] = not used_llm
-        plan["modelUsed"] = "scripted-plan" if not used_llm else "llm-plan"
+        plan["modelUsed"] = "scripted-plan" if not used_llm else "llm-compiler-4pass"
         plan["serverLatencyMs"] = round((time.perf_counter() - started) * 1000, 2)
         if reason:
             plan["fallbackReason"] = reason
+
+        if wants_stream:
+            try:
+                self._write_sse_event("plan", plan)
+                self._write_sse_event("done", "[DONE]")
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+            return
         self._send_json(200, plan)
 
     def _handle_lesson_turn(self) -> None:

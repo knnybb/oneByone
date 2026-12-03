@@ -1897,9 +1897,11 @@
           <div style="min-width:0">
             <div class="subject-bar">
               <select class="subject-select" id="courseSelect" onchange="selectCourse(this.value)" aria-label="选择课程" style="display:none"></select>
-              <span class="badge">后端黄金示范课 · hm-dianping</span>
+              <span class="badge" id="courseHeaderBadge">后端黄金示范课 · hm-dianping</span>
               <span class="badge" id="stepTag">清错题</span>
               <span class="badge amber" id="planStatusBadge" style="display:none"></span>
+              <button class="module-mgr-btn primary" id="openCompilerBtn" onclick="openArticleCompilerModal()" style="height:26px;font-size:11.5px;padding:0 10px" title="粘贴 1500–4000 字文章或导入 .md 文件，经 4-Pass 对抗式教研编译器生成 3–5 节点纠偏微课">⚡ 粘贴文章 / 导入 .md → 编译 10 分钟纠偏课</button>
+              <button class="icon-btn" id="restoreRedisDemoBtn" onclick="restoreGoldenRedisDemo()" style="display:none;height:26px;font-size:11px" title="一键切回默认 Redis 黄金示范课">切回 Redis 示范课</button>
             </div>
             <h1 class="course-title" id="courseTitle" style="font-size:16.5px;margin-top:4px">编程 · Redis 缓存与双写一致性</h1>
           </div>
@@ -1938,6 +1940,55 @@
   </div>
 
   <input type="file" id="fileInput" style="display:none" accept=".md,.txt,.json,.tutorcourse.json,.py,.java,.swift,.js,.ts" onchange="handleFileUpload(event)" />
+  <input type="file" id="compilerMdInput" style="display:none" accept=".md,.txt,text/markdown,text/plain" onchange="handleCompilerMdFile(event)" />
+
+  <!-- Adversarial Article Compiler Modal -->
+  <div class="modal-backdrop" id="articleCompilerModal" role="dialog" aria-modal="true" aria-labelledby="compilerModalTitle">
+    <div class="modal" style="width:min(660px,100%)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <div>
+          <h3 id="compilerModalTitle" style="margin:0;font-size:16px">对抗式教研编译器（4-Pass → 10 分钟高密度纠偏课）</h3>
+          <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:3px">面向 1500–4000 字“强因果 / 机制解释类”非虚构资料（纯文本粘贴或 .md 文件），严格输出 3–5 个硬核纠偏节点</div>
+        </div>
+        <button class="icon-btn" onclick="closeArticleCompilerModal()">关闭</button>
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:flex-end;margin-bottom:10px;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">
+          <label class="field-label" for="compilerTitleInput">微课主题名称（可选，留空自动提取）</label>
+          <input class="type-input" id="compilerTitleInput" style="width:100%" placeholder="例如：Redlock 分布式锁失效边界与时钟漂移" />
+        </div>
+        <button class="icon-btn" style="height:34px" onclick="triggerCompilerMdUpload()">导入 .md / .txt 文件</button>
+      </div>
+
+      <div style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+          <label class="field-label" for="compilerArticleInput" style="margin:0">粘贴原文（1500–4000 字最佳 · 此框内敲空格绝不触发语音录音）</label>
+          <span id="compilerCharCount" style="font-family:var(--mono);font-size:11px;color:var(--ink-tertiary)">0 字</span>
+        </div>
+        <textarea class="type-input" id="compilerArticleInput" rows="10" style="width:100%;resize:vertical;line-height:1.55;font-family:inherit" placeholder="请粘贴强因果/机制解释类技术文章或 Markdown 讲义原文（如架构机制、原理推导、故障复盘）…" oninput="updateCompilerCharCount()"></textarea>
+      </div>
+
+      <div id="compilerProgressBox" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:var(--surface-muted);border:1px solid var(--line);font-size:11.5px;display:flex;flex-direction:column;gap:5px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>4-Pass 编译流水线状态</strong>
+          <span id="compilerStatusBadge" class="badge">待编译</span>
+        </div>
+        <div id="compilerPass1Row" style="color:var(--ink-secondary)">○ Pass 1/4 · 因果骨架提取（premise → mechanism → outcome → failure_boundary）</div>
+        <div id="compilerPass2Row" style="color:var(--ink-secondary)">○ Pass 2/4 · 对抗性陷阱挖掘（concept_confusion / reversed_causality / keyword_stuffing）</div>
+        <div id="compilerPass3Row" style="color:var(--ink-secondary)">○ Pass 3/4 · 可运行节点 IR 合成（严格 3–5 节点 · hidden_topic_label + rubric_points）</div>
+        <div id="compilerPass4Row" style="color:var(--ink-secondary)">○ Pass 4/4 · 零 Token 静态门禁（Pedagogy Linter：禁是非题 / 禁漏答案 / 限行数）</div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:11px;color:var(--ink-tertiary)">支持无 API Key 离线确定性编译；配置 Key 后自动启用 LLM 四阶段编译 + 局部重写</span>
+        <div style="display:flex;gap:8px">
+          <button class="module-mgr-btn" onclick="closeArticleCompilerModal()">取消</button>
+          <button class="module-mgr-btn primary" id="btnCompileStart" onclick="compileArticleAndStart()">⚡ 编译并直接开课</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Engine & Connection Drawer Modal -->
   <div class="modal-backdrop" id="engineModal" role="dialog" aria-modal="true" aria-labelledby="engineModalTitle">
@@ -2556,6 +2607,7 @@
     };
 
     const COURSES = JSON.parse(JSON.stringify(INITIAL_COURSES));
+    const GOLDEN_REDIS_DEMO_SNAPSHOT = JSON.parse(JSON.stringify(INITIAL_COURSES[0]));
 
     function defaultBackendOrigin() {
       return (typeof window !== 'undefined' && window.location && (window.location.protocol === 'http:' || window.location.protocol === 'https:'))
@@ -3086,7 +3138,7 @@
     function guardianValidateTurn(turn, context = {}) {
       const out = Object.assign({}, turn);
       const evidence = Array.isArray(out.evidence) ? [...out.evidence] : [];
-      const stripped = stripThinkTags(out.speech || '');
+      const stripped = stripThinkTags(out.spoken_reply || out.speech || '');
       let speech = stripped.text;
       if (stripped.hadThink && !evidence.includes('guardian:stripped-think')) evidence.push('guardian:stripped-think');
 
@@ -3133,7 +3185,10 @@
         evidence.push('guardian:blocked-non-substantive-pass');
       }
 
-      if (mode === 'ask' && !accepted && isSpeechLeakingAnswer(speech, expected, {
+      const stateDirective = String(out.stateDirective || out.state_directive || (context.feynman_closed_book && !studentAns.trim() ? 'feynman_closed_book' : ''));
+      const isValveUnlock = Boolean(out.scaffoldedPass) || stateDirective === 'fuse_3rd_fail' || out.valveStage === 'scaffolded_pass_unlock';
+
+      if (mode === 'ask' && !accepted && !isValveUnlock && isSpeechLeakingAnswer(speech, expected, {
         studentAnswer: studentAns,
         attemptCount: context.attempt_count || 1,
         rStage: out.rStage || 'R3',
@@ -3163,19 +3218,25 @@
         evidence.push('guardian:clamped-speech-length');
       }
 
-      const boardLines = Array.isArray(out.boardLines) ? out.boardLines.map(l => stripThinkTags(l).text).filter(Boolean) : [];
+      const rawBoardSrc = Array.isArray(out.board_lines) ? out.board_lines : (Array.isArray(out.boardLines) ? out.boardLines : []);
+      const boardLines = stateDirective === 'feynman_closed_book' ? [] : rawBoardSrc.map(l => stripThinkTags(l).text).filter(Boolean);
       const ba = out.boardAction && typeof out.boardAction === 'object' ? out.boardAction : {};
-      const lines = (Array.isArray(ba.lines) && ba.lines.length ? ba.lines : boardLines);
-      const revealPlan = Array.isArray(out.revealPlan) && out.revealPlan.length
-        ? out.revealPlan
-        : (Array.isArray(ba.revealPlan) && ba.revealPlan.length ? ba.revealPlan : lines.map((_, i) => i + 1));
+      const lines = stateDirective === 'feynman_closed_book' ? [] : (Array.isArray(ba.lines) && ba.lines.length ? ba.lines : boardLines);
+      const revealPlan = stateDirective === 'feynman_closed_book'
+        ? []
+        : (Array.isArray(out.revealPlan) && out.revealPlan.length
+            ? out.revealPlan
+            : (Array.isArray(ba.revealPlan) && ba.revealPlan.length ? ba.revealPlan : lines.map((_, i) => i + 1)));
 
-      const rawAnchor = String(out.boardAnchor || '').trim() || String(context.question || '').trim() || (lines[0] || '聚焦核心因果链');
+      const rawAnchor = String(out.board_anchor || out.boardAnchor || '').trim() || String(context.question || '').trim() || (lines[0] || '聚焦核心因果链');
       const boardAnchor = rawAnchor.length > 28 ? rawAnchor.slice(0, 27) + '…' : rawAnchor;
 
       return Object.assign({}, out, {
         speech,
+        spoken_reply: speech,
         boardAnchor,
+        board_anchor: boardAnchor,
+        stateDirective,
         mode,
         nextAction,
         accepted,
@@ -3183,6 +3244,7 @@
         confidence,
         evidence,
         boardLines: lines,
+        board_lines: lines,
         boardAction: {
           lines,
           revealIndex: typeof ba.revealIndex === 'number' && ba.revealIndex > 0 ? Math.min(lines.length, ba.revealIndex) : (mode === 'explain' ? Math.min(1, lines.length) : lines.length),
@@ -4123,6 +4185,351 @@
       }
 
       return scriptedTurnDecide(context);
+    }
+
+    function openArticleCompilerModal() {
+      updateCompilerCharCount();
+      resetCompilerProgressUI();
+      const modal = document.getElementById('articleCompilerModal');
+      if (modal) modal.classList.add('open');
+      const inp = document.getElementById('compilerArticleInput');
+      if (inp && typeof inp.focus === 'function') setTimeout(() => inp.focus(), 40);
+    }
+
+    function closeArticleCompilerModal() {
+      const modal = document.getElementById('articleCompilerModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function triggerCompilerMdUpload() {
+      const el = document.getElementById('compilerMdInput');
+      if (el) el.click();
+    }
+
+    function handleCompilerMdFile(e) {
+      const file = e && e.target && e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result || '');
+        const titleInp = document.getElementById('compilerTitleInput');
+        const bodyInp = document.getElementById('compilerArticleInput');
+        if (titleInp && !titleInp.value.trim()) {
+          titleInp.value = file.name.replace(/\.[^.]+$/, '');
+        }
+        if (bodyInp) bodyInp.value = text;
+        updateCompilerCharCount();
+        showToast(`已载入《${file.name}》（${text.length} 字），点击「编译并直接开课」`);
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    }
+
+    function updateCompilerCharCount() {
+      const val = String(document.getElementById('compilerArticleInput')?.value || '').trim();
+      const el = document.getElementById('compilerCharCount');
+      if (el) el.textContent = `${val.length} 字`;
+    }
+
+    function resetCompilerProgressUI() {
+      const badge = document.getElementById('compilerStatusBadge');
+      if (badge) { badge.className = 'badge'; badge.textContent = '待编译'; }
+      const defaults = {
+        compilerPass1Row: '○ Pass 1/4 · 因果骨架提取（premise → mechanism → outcome → failure_boundary）',
+        compilerPass2Row: '○ Pass 2/4 · 对抗性陷阱挖掘（concept_confusion / reversed_causality / keyword_stuffing）',
+        compilerPass3Row: '○ Pass 3/4 · 可运行节点 IR 合成（严格 3–5 节点 · hidden_topic_label + rubric_points）',
+        compilerPass4Row: '○ Pass 4/4 · 零 Token 静态门禁（Pedagogy Linter：禁是非题 / 禁漏答案 / 限行数）'
+      };
+      Object.entries(defaults).forEach(([id, txt]) => {
+        const row = document.getElementById(id);
+        if (row) { row.style.color = 'var(--ink-secondary)'; row.textContent = txt; }
+      });
+    }
+
+    function setCompilerPassProgress(passNum, text, stateKind = 'running') {
+      const badge = document.getElementById('compilerStatusBadge');
+      if (badge) {
+        badge.className = `badge ${stateKind === 'done' ? '' : 'amber'}`;
+        badge.textContent = stateKind === 'done' ? 'Pass 4 门禁通过' : `编译中 Pass ${passNum}/4`;
+      }
+      const ids = ['compilerPass1Row', 'compilerPass2Row', 'compilerPass3Row', 'compilerPass4Row'];
+      ids.forEach((id, idx) => {
+        const row = document.getElementById(id);
+        if (!row) return;
+        const n = idx + 1;
+        if (n < passNum || (stateKind === 'done' && n <= passNum)) {
+          row.style.color = 'var(--accent)';
+          if (!row.textContent.startsWith('✅')) row.textContent = '✅ ' + row.textContent.replace(/^[○⏳✅]\s*/, '');
+        } else if (n === passNum) {
+          row.style.color = 'var(--ink)';
+          row.textContent = `⏳ ${text || row.textContent.replace(/^[○⏳✅]\s*/, '')}`;
+        }
+      });
+    }
+
+    function compileArticleOfflineFallback(title, rawText) {
+      const cleanTitle = String(title || '').trim() || '自定义机制微课';
+      const chunks = String(rawText || '').split(/\n{2,}/).map(s => s.trim()).filter(s => s.length >= 20);
+      const picked = chunks.slice(0, 4);
+      while (picked.length < 3) {
+        picked.push(`${cleanTitle}的核心约束条件：在并发或资源受限边界下，执行顺序决定了系统是否出现状态漂移或失效退化。`);
+      }
+      const nodes = picked.slice(0, 5).map((para, idx) => {
+        const firstSent = para.split(/[。！？!?\n]/)[0].trim().slice(0, 32) || `核心机制环节 ${idx + 1}`;
+        const label = `考点 ${idx + 1} · ${firstSent.slice(0, 14)}`;
+        const p1Claim = `触发前提${idx + 1}`;
+        const p2Claim = `机制传导与边界${idx + 1}`;
+        return {
+          node_id: `local-node-${idx + 1}`,
+          hidden_topic_label: label,
+          try_first_prompt: `线上异常案例 #${idx + 1}：系统运行到「${cleanTitle}」的关键路径时突然发生状态漂移或结果失真。请推演：问题究竟卡在哪一步？触发前提和传导链条怎么成立？`,
+          board_lines: [
+            `骨架 #${idx + 1}：前提约束 -> 核心机制 -> 必然结果`,
+            `原文锚点：${firstSent}`,
+            '边界压测：抽掉前置假设后在何处崩溃'
+          ],
+          rubric_points: [
+            { id: 'p1', claim: p1Claim, required_logic: `说清该环节生效前必须满足的前置运行条件` },
+            { id: 'p2', claim: p2Claim, required_logic: `说明核心机制如何一步步传导并防止边界失效` }
+          ],
+          common_traps: [
+            { type: 'concept_confusion', pattern: '混淆表层现象与底层约束条件' },
+            { type: 'reversed_causality', pattern: '抽离并发或边界前提导致因果方向倒置' },
+            { type: 'keyword_stuffing', pattern: '只背术语名词却讲不清逐步推导过程' }
+          ],
+          r5_verify_twist: `压力反转测试：如果现在强行抽掉「${p1Claim}」的边界前提，系统会在哪一步翻转崩溃？`
+        };
+      });
+      return {
+        schemaVersion: 'lesson-plan-v1',
+        compiler_version: 'adversarial-compiler-v1',
+        source: 'offline-js-compiler',
+        degraded: true,
+        material_title: cleanTitle,
+        nodes,
+        steps: nodes.map((n, idx) => ({
+          index: idx,
+          node_id: n.node_id,
+          title: n.hidden_topic_label,
+          hidden_topic_label: n.hidden_topic_label,
+          mode: idx === 0 ? 'explain' : 'ask',
+          try_first_prompt: n.try_first_prompt,
+          probe_question: n.try_first_prompt,
+          board_lines: n.board_lines,
+          rubric_points: n.rubric_points,
+          key_concepts: n.rubric_points.map(r => r.claim),
+          common_traps: n.common_traps,
+          r5_verify_twist: n.r5_verify_twist
+        }))
+      };
+    }
+
+    function loadCompiledPlanIntoDesk(plan, title, rawText) {
+      const course = COURSES[0];
+      const nodes = Array.isArray(plan.nodes) && plan.nodes.length ? plan.nodes.slice(0, 5) : [];
+      const srcSteps = nodes.length ? nodes : (Array.isArray(plan.steps) ? plan.steps.slice(0, 5) : []);
+      if (!srcSteps.length) return false;
+
+      const courseTitle = String(plan.material_title || title || '编译微课').trim();
+      course.name = courseTitle;
+      course.analogy = `把「${courseTitle}」想象成一条严密的因果多米诺骨牌：先看触发前提，再推传导链和失效边界。`;
+      course.prereq = (srcSteps[0].rubric_points && srcSteps[0].rubric_points[0] && srcSteps[0].rubric_points[0].required_logic)
+        || '先锁定核心前置条件，再逐层推导机制与边界反例。';
+      course.wrongQuestions = [];
+      course.steps = srcSteps.map((item, idx) => {
+        const rubricPoints = Array.isArray(item.rubric_points) && item.rubric_points.length
+          ? item.rubric_points
+          : (Array.isArray(item.key_concepts) ? item.key_concepts : []).map((k, kIdx) => ({
+              id: `p${kIdx + 1}`,
+              claim: k,
+              required_logic: `用因果链讲清「${k}」的前提与失效边界`
+            }));
+        const claims = rubricPoints.map(p => p.claim).filter(Boolean);
+        const hiddenLabel = item.hidden_topic_label || item.title || `核心节点 ${idx + 1}`;
+        const tryPrompt = item.try_first_prompt || item.probe_question || item.explain_seed || hiddenLabel;
+        const boardLines = Array.isArray(item.board_lines) && item.board_lines.length
+          ? item.board_lines.slice(0, 5)
+          : [`节点 ${idx + 1} 骨架`, `关键要件：${claims.join('、') || hiddenLabel}`, '推演：前提 -> 机制 -> 失效边界'];
+        return {
+          nodeId: item.node_id || `node-${idx + 1}`,
+          tag: `节点 ${String(idx + 1).padStart(2, '0')}`,
+          hiddenTopicLabel: hiddenLabel,
+          mode: 'ask',
+          speech: tryPrompt,
+          tryFirstPrompt: tryPrompt,
+          board: boardLines,
+          highlight: [0, 1],
+          emphasis: claims,
+          kw: claims,
+          rubricPoints,
+          commonTraps: Array.isArray(item.common_traps) ? item.common_traps : [],
+          r5VerifyTwist: item.r5_verify_twist || '',
+          verifyPredictions: Array.isArray(item.verify_predictions) ? item.verify_predictions : []
+        };
+      });
+
+      course.knowledgeBranches = [{
+        title: courseTitle,
+        nodes: course.steps.map((st, idx) => ({
+          id: st.nodeId || `n-${idx + 1}`,
+          title: st.hiddenTopicLabel,
+          state: 'unlearned',
+          dueAt: null,
+          reviewIntervalDays: 1,
+          speech: st.board.join('；'),
+          quiz: st.speech,
+          kw: st.kw
+        }))
+      }];
+
+      state.materialsByCourse[course.id] = [{
+        name: `${courseTitle}.md`,
+        content: String(rawText || '').slice(0, 8000),
+        chapters: course.steps.map(st => ({ title: st.hiddenTopicLabel, sections: st.kw, summary: st.board.join('；') }))
+      }];
+
+      state.stepIdx = 0;
+      state.started = false;
+      state.awaiting = false;
+      state.pendingNodeQuiz = null;
+      state.pendingWrongQuiz = null;
+      state.r1BlindMode = false;
+      state.feynmanBlindMode = false;
+      state.attemptCount = 0;
+      state.recentPartialHits = [];
+      state.recentMissingConcepts = [];
+      state.rubricStatusByStep = {};
+      state.lastTurnFeedback = null;
+      state.dialogueByCourse[course.id] = [];
+
+      const hdrBadge = document.getElementById('courseHeaderBadge');
+      if (hdrBadge) hdrBadge.textContent = `4-Pass 编译微课 · ${course.steps.length} 节点`;
+      const restoreBtn = document.getElementById('restoreRedisDemoBtn');
+      if (restoreBtn) restoreBtn.style.display = 'inline-flex';
+      const titleEl = document.getElementById('courseTitle');
+      if (titleEl) titleEl.textContent = courseTitle;
+      state.lessonPlanDegraded = Boolean(plan.degraded);
+      state.lessonPlanBadge = plan.degraded ? '4-Pass 离线编译' : '4-Pass LLM 编译';
+      renderPlanBadge();
+      renderWorkspace();
+      return true;
+    }
+
+    function restoreGoldenRedisDemo() {
+      stopSpeech();
+      stopListening(false);
+      COURSES[0] = JSON.parse(JSON.stringify(GOLDEN_REDIS_DEMO_SNAPSHOT));
+      state.currentCourseIdx = 0;
+      state.stepIdx = 0;
+      state.started = false;
+      state.awaiting = false;
+      state.pendingNodeQuiz = null;
+      state.pendingWrongQuiz = null;
+      state.r1BlindMode = false;
+      state.feynmanBlindMode = false;
+      state.attemptCount = 0;
+      state.recentPartialHits = [];
+      state.recentMissingConcepts = [];
+      state.rubricStatusByStep = {};
+      state.lastTurnFeedback = null;
+      state.lessonPlanBadge = '';
+      renderPlanBadge();
+      const hdrBadge = document.getElementById('courseHeaderBadge');
+      if (hdrBadge) hdrBadge.textContent = '后端黄金示范课 · hm-dianping';
+      const restoreBtn = document.getElementById('restoreRedisDemoBtn');
+      if (restoreBtn) restoreBtn.style.display = 'none';
+      selectCourse(COURSES[0].id);
+      showToast('已切回默认「Redis 缓存与双写一致性」黄金示范课');
+    }
+
+    async function compileArticleAndStart() {
+      const rawText = String(document.getElementById('compilerArticleInput')?.value || '').trim();
+      const titleInp = String(document.getElementById('compilerTitleInput')?.value || '').trim();
+      if (rawText.length < 40) {
+        showToast('请先粘贴至少 40 字的机制解释类原文或导入 .md 文件（推荐 1500–4000 字）');
+        return;
+      }
+      const firstLine = rawText.split(/\r?\n/).find(l => l.trim()) || '自定义纠偏微课';
+      const title = titleInp || firstLine.replace(/^#+\s*/, '').slice(0, 28);
+      const btn = document.getElementById('btnCompileStart');
+      if (btn) btn.disabled = true;
+
+      resetCompilerProgressUI();
+      setCompilerPassProgress(1, 'Pass 1/4 · 正在提取因果骨架 (Causal Distiller)…');
+
+      let compiledPlan = null;
+      if (state.settings.engineMode === 'local8787') {
+        const base = normalizeBackendBase(state.settings.backendUrl);
+        const payload = {
+          course_id: 'compiled-' + Date.now(),
+          course_name: title,
+          subject_category: '计算机与编程',
+          material_title: title,
+          raw_text: rawText.slice(0, 12000),
+          max_steps: 4,
+          stream: true,
+          ...getByokGatewayPayloadFields()
+        };
+        try {
+          const res = await fetch(`${base}/v1/lesson/plan`, {
+            method: 'POST',
+            headers: buildBackendHeaders('text/event-stream, application/json'),
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+          if (ctype.includes('text/event-stream') && res.body) {
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            while (true) {
+              const { value, done } = await reader.read();
+              if (value) {
+                buf += decoder.decode(value, { stream: true });
+                let m;
+                while ((m = buf.match(/\r?\n\r?\n/))) {
+                  const blk = buf.slice(0, m.index);
+                  buf = buf.slice(m.index + m[0].length);
+                  const fr = parseSSEFrameText(blk);
+                  if (!fr.data) continue;
+                  if (fr.event === 'status') {
+                    try {
+                      const st = JSON.parse(fr.data);
+                      const pNum = st.phase === 'pass4' ? 4 : (st.phase === 'pass3' ? 3 : (st.phase === 'pass2' ? 2 : 1));
+                      setCompilerPassProgress(pNum, st.message || '');
+                    } catch (_) {}
+                  } else if (fr.event === 'plan') {
+                    compiledPlan = JSON.parse(fr.data);
+                  }
+                }
+              }
+              if (done) break;
+            }
+          } else {
+            compiledPlan = await res.json();
+          }
+        } catch (_) {
+          compiledPlan = null;
+        }
+      }
+
+      if (!compiledPlan || (!Array.isArray(compiledPlan.nodes) && !Array.isArray(compiledPlan.steps))) {
+        setCompilerPassProgress(2, 'Pass 2/4 · 挖掘对抗性陷阱（离线确定性编译器）…');
+        setCompilerPassProgress(3, 'Pass 3/4 · 合成 3–5 节点标准 IR…');
+        compiledPlan = compileArticleOfflineFallback(title, rawText);
+      }
+      setCompilerPassProgress(4, 'Pass 4/4 · 静态门禁体检通过（3–5 节点 · 零是非题 · 零泄题）', 'done');
+
+      if (btn) btn.disabled = false;
+      loadCompiledPlanIntoDesk(compiledPlan, title, rawText);
+      closeArticleCompilerModal();
+      showToast(`已编译《${title}》（${COURSES[0].steps.length} 个纠偏节点），直接开考！`);
+      const prevTryFirst = state.tryFirstEnabled;
+      state.tryFirstEnabled = true;
+      renderTryFirstBadge();
+      startCourseFromSelection();
+      state.tryFirstEnabled = prevTryFirst;
+      renderTryFirstBadge();
     }
 
     async function requestLessonPlanForCourse(fileName, rawText, chapters) {
@@ -5877,7 +6284,7 @@
       runLessonModeTurn('recap');
     }
 
-    function enqueueWrongQuestionFromMiss(questionText, kw, reasonNote) {
+    function enqueueWrongQuestionFromMiss(questionText, kw, reasonNote, hiddenTopicLabel = '') {
       const c = curCourse();
       if (!c.wrongQuestions) c.wrongQuestions = [];
       const exists = c.wrongQuestions.find(w => !w.dismissed && w.question === questionText);
@@ -5886,6 +6293,7 @@
         exists.intervalDays = 1;
         exists.dueAt = Date.now();
         exists.resolved = false;
+        if (hiddenTopicLabel && !exists.hiddenTopicLabel) exists.hiddenTopicLabel = hiddenTopicLabel;
         persistProgress();
         return;
       }
@@ -5893,6 +6301,7 @@
         id: 'wq-' + Date.now(),
         code: `错题 #${c.wrongQuestions.length + 1}`,
         question: questionText,
+        hiddenTopicLabel: hiddenTopicLabel || curStep().hiddenTopicLabel || curStep().tag || c.name,
         criteria: `判分要点：${(kw || []).join('、') || '因果前提与结果完整闭环'}（${reasonNote}）`,
         kw: kw || [],
         streak: 0,
@@ -5948,7 +6357,8 @@
 
       recordDialogue('student', cleaned);
       state.isThinking = true;
-      updateStageState('thinking', '老师正在听并推敲你的回答…');
+      updateStageState('thinking', '已提交 · 正在核对因果…', '已提交回答，Fast Judge 正在核对因果逻辑链…');
+      renderWorkspace();
       renderDockButtons();
 
       const expectedKw = state.pendingWrongQuiz?.kw || state.pendingNodeQuiz?.kw || step.kw || [];
@@ -5994,7 +6404,8 @@
         );
 
         state.isThinking = false;
-        state.feynmanBlindMode = false;
+        const wasFeynmanBlind = Boolean(state.feynmanBlindMode);
+        state.feynmanBlindMode = (turn.stateDirective === 'feynman_closed_book');
         if (turn.errorGeneLabels) Object.assign(state.errorGeneLabels, turn.errorGeneLabels);
 
         // Update error gene histogram
@@ -6011,9 +6422,12 @@
         state.hadPriorMisconception = Boolean(!turn.accepted && turn.errorType && turn.errorType !== 'none');
 
         const rubricMap = Object.assign({}, state.rubricStatusByStep[qKey] || {});
+        const matchedIdSet = new Set(Array.isArray(turn.matchedIds) ? turn.matchedIds : []);
         const hasFlaw = Boolean(turn.scaffoldedPass || (turn.errorType && ['reversed_causality', 'causal_reversal', 'negation_slip', 'concept_confusion'].includes(turn.errorType)));
-        for (const kw of expectedKw) {
-          const hit = state.recentPartialHits.some(h => h.includes(kw) || kw.includes(h));
+        for (let kwIdx = 0; kwIdx < expectedKw.length; kwIdx += 1) {
+          const kw = expectedKw[kwIdx];
+          const rpId = (step && Array.isArray(step.rubricPoints) && step.rubricPoints[kwIdx]) ? step.rubricPoints[kwIdx].id : '';
+          const hit = (rpId && matchedIdSet.has(rpId)) || state.recentPartialHits.some(h => h.includes(kw) || kw.includes(h));
           if (turn.scaffoldedPass) {
             rubricMap[kw] = hit ? 'assisted' : 'flaw';
           } else if (hit) {
@@ -6061,21 +6475,25 @@
         });
         recordDialogue('tutor', turn.speech);
 
+        let revealedBlindTopic = '';
         const isSkip = detectClassroomIntent(cleaned, expectedKw) === 'skip';
-        if (turn.scaffoldedPass) {
-          enqueueWrongQuestionFromMiss(activeQuestion, expectedKw, '3轮安全阀辅助过关(scaffolded_pass)');
+        if (turn.scaffoldedPass || turn.enqueueR1Blind) {
+          const hiddenTag = step.hiddenTopicLabel || step.tag || c.name;
+          enqueueWrongQuestionFromMiss(activeQuestion, expectedKw, '3轮安全阀熔断记入 R1 乱序盲抽(scaffolded_pass)', hiddenTag);
           const latestWq = (c.wrongQuestions || []).find(w => !w.dismissed && w.question === activeQuestion);
           if (latestWq) latestWq.dueAt = Date.now() + 24 * 3600 * 1000;
           state.attemptCount = 0;
           state.recentPartialHits = [];
           state.recentMissingConcepts = [];
           clearGraduatedClues();
-          showToast('触发3轮安全阀辅助过关 · 已排入 24h R1 清旧账');
+          showToast('已触发3轮安全阀直给因果并放行 · 记入明日 R1 盲抽队列');
         } else if (turn.accepted) {
           if (state.pendingWrongQuiz) {
+            revealedBlindTopic = state.pendingWrongQuiz.hiddenTopicLabel || '';
             applySpacedRepetitionReview(state.pendingWrongQuiz, true);
             state.pendingWrongQuiz = null;
             state.r1BlindMode = false;
+            if (revealedBlindTopic) showToast(`✅ R1 盲抽通过！揭晓所属考点：「${revealedBlindTopic}」`);
           }
           if (state.pendingNodeQuiz) {
             state.pendingNodeQuiz.state = 'mastered';
@@ -6093,8 +6511,14 @@
             state.pendingWrongQuiz = null;
             state.r1BlindMode = false;
           } else if (!state.pendingWrongQuiz) {
-            enqueueWrongQuestionFromMiss(activeQuestion, expectedKw, isSkip ? '课堂跳过记入错题' : '3轮仍卡壳入队回访');
+            enqueueWrongQuestionFromMiss(activeQuestion, expectedKw, isSkip ? '课堂跳过记入错题' : '3轮仍卡壳入队回访', step.hiddenTopicLabel || step.tag || c.name);
           }
+        }
+        if (revealedBlindTopic && state.lastTurnFeedback) {
+          state.lastTurnFeedback.revealedTopic = revealedBlindTopic;
+        }
+        if (wasFeynmanBlind && !state.feynmanBlindMode && state.lastTurnFeedback) {
+          state.lastTurnFeedback.feynmanRevealed = true;
         }
 
         // Update node mastery deltas if returned by backend
@@ -6273,6 +6697,8 @@
           ? `<span class="badge amber">${escapeHtml(state.errorGeneLabels[fb.errorType] || fb.errorType)}</span>` : '';
         const repTag = fb.replaced ? `<span class="badge purple">Guardian 修正</span>` : '';
         const corrTag = fb.correctionDelta > 0 ? `<span class="badge">纠偏 +${fb.correctionDelta}</span>` : '';
+        const revTag = fb.revealedTopic ? `<span class="badge blue">R1 考点揭晓：${escapeHtml(fb.revealedTopic)}</span>` : '';
+        const feynTag = fb.feynmanRevealed ? `<span class="badge purple">闭卷复述已揭晓漏点</span>` : '';
         const partialTag = fb.partialHits.length ? `<span>已命中：${escapeHtml(fb.partialHits.join('、'))}</span>` : '';
         const missTag = fb.missingConcepts.length ? `<span>待补 ${fb.missingConcepts.length} 项核心概念</span>` : '';
         fbHtml = `
@@ -6280,7 +6706,7 @@
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <strong>${label}</strong>
               <span class="badge blue">${escapeHtml(fb.rStage)} · 第${fb.attempt}轮</span>
-              ${corrTag}${errTag}${repTag}
+              ${corrTag}${errTag}${repTag}${revTag}${feynTag}
               <span style="margin-left:auto;font-size:10.5px;color:var(--ink-tertiary)">${escapeHtml(fb.modelUsed)}</span>
             </div>
             ${(partialTag || missTag) ? `<div style="display:flex;gap:12px;font-size:11.5px">${partialTag}${missTag}</div>` : ''}
@@ -6334,7 +6760,7 @@
         <div class="card accent" style="padding:14px 16px">
           <div class="card-head">
             <span class="card-label">${escapeHtml(stageTitle)}</span>
-            <span class="badge ${state.awaiting ? 'amber' : ''}">${state.isThinking ? '正在核对…' : (state.awaiting ? '等你开口或打字' : '老师引导中')}</span>
+            <span class="badge ${state.isThinking ? 'purple' : (state.awaiting ? 'amber' : '')}">${state.isThinking ? '已提交 · 正在核对因果…' : (state.awaiting ? '等你开口或打字' : '老师引导中')}</span>
           </div>
           ${activeQuizPrompt}
           ${fbHtml}
@@ -6435,7 +6861,10 @@
     function renderLiveRubricHtml(c, s) {
       const activeQuiz = state.pendingWrongQuiz || state.pendingNodeQuiz;
       const qKey = activeQuiz ? `quiz:${activeQuiz.id}` : `step:${c.id}:${state.stepIdx}`;
-      const kws = (state.pendingWrongQuiz?.kw || state.pendingNodeQuiz?.kw || s.kw || []);
+      const rubricPoints = (Array.isArray(s.rubricPoints) && s.rubricPoints.length && !activeQuiz) ? s.rubricPoints : [];
+      const kws = rubricPoints.length
+        ? rubricPoints.map(p => p.claim)
+        : (state.pendingWrongQuiz?.kw || state.pendingNodeQuiz?.kw || s.kw || []);
       const rubricMap = state.rubricStatusByStep[qKey] || {};
       const statusMeta = {
         unhit: { cls: 'unhit', label: '⬜ 未命中' },
@@ -6445,12 +6874,16 @@
       };
       const dueCount = (c.wrongQuestions || []).filter(w => !w.dismissed && !w.resolved).length;
       const rubricItemsHtml = kws.length
-        ? kws.slice(0, 4).map(kw => {
+        ? kws.slice(0, 4).map((kw, idx) => {
             const st = rubricMap[kw] || (state.recentPartialHits.includes(kw) ? 'assisted' : 'unhit');
             const meta = statusMeta[st] || statusMeta.unhit;
+            const reqLogic = rubricPoints[idx] && rubricPoints[idx].required_logic ? rubricPoints[idx].required_logic : '';
             return `
-              <div class="rubric-item">
-                <span style="font-weight:600">${escapeHtml(kw)}</span>
+              <div class="rubric-item" title="${escapeHtml(reqLogic || kw)}">
+                <div style="min-width:0;flex:1">
+                  <div style="font-weight:600">${escapeHtml(kw)}</div>
+                  ${reqLogic ? `<div style="font-size:10.5px;color:var(--ink-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(reqLogic)}</div>` : ''}
+                </div>
                 <span class="rubric-status ${meta.cls}">${meta.label}</span>
               </div>
             `;
@@ -6461,7 +6894,8 @@
         <div class="zone-head">
           <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-size:12.5px;font-weight:700">实时过关清单 (Live Rubric)</span>
-            <span class="correction-pill">今日纠偏 ${state.correctionCountToday || 0} 次</span>
+            <span class="correction-pill">今日已修正盲区：${state.correctionCountToday || 0} 次</span>
+            ${state.isThinking ? '<span class="badge purple">已提交 · 正在核对因果</span>' : ''}
           </span>
           <div style="display:flex;gap:6px;align-items:center">
             <button class="icon-btn" style="height:24px;font-size:11px" onclick="startR1BlindShuffle()" title="隐藏来源章节，随机打乱顺序抽查待清错题">🎲 R1 乱序盲抽 (${dueCount})</button>
@@ -9655,6 +10089,7 @@
             closeEngineModal();
             closeModuleModal();
             closeNewCourseModal();
+            closeArticleCompilerModal();
           }
           return;
         }

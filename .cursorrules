@@ -1,0 +1,31 @@
+# oneByone 长期架构红线与开发纪律
+
+## 1. 唯一产品定位
+- 本项目定位于面向「强因果 / 机制解释类」非虚构资料（1500–4000 字纯文本粘贴或 `.md` 文件）的 **【对抗式教研编译器 + 高密度纠偏引擎】**。
+- 严禁滑向通用聊天套壳、文章摘要工具、思维导图/笔记软件或大而全的多学科 LMS。
+
+## 2. 范围死锁
+- 允许迭代范围：Python 后端（`work/TutorBackend/pedagogy.py`、`work/TutorBackend/server.py` 及相关模块）、Web 三区极简工作台（`outputs/02-语音家教体验小样.html` 及其同步副本）、评估与单测（`work/TutorBackend/eval_cases.json`、`run_eval.py`、`test_server.py`、`test_web_ui.py`）、规则文件与 `README.md`。
+- **macOS 原生端（`work/TutorVoiceNative/` Swift 代码）当前阶段冻结不动**，保留既有底层代码与测试基线，禁止盲目硬删。
+- 多学科全量历史版本归档于 `archive/multi-subject` 分支。
+
+## 3. 严禁功能膨胀
+- 严禁开发 PDF 解析、OCR、网页爬虫、音视频转写器。
+- 严禁恢复多学科专项工作台、自建 Obsidian 图谱编辑器或新增多余课堂模式；保持单一主流程 + 轻量 `跳过讲解直接开考 (Try-First)` 开关。
+- 严禁主动建议扩大端侧范围或堆砌未要求的新特性。
+
+## 4. 核心工程契约
+- **四阶段对抗式教研编译器（`/v1/lesson/plan`）**：Pass 1 因果骨架提取 → Pass 2 对抗性陷阱挖掘 → Pass 3 标准 IR JSON（严格 3–5 个硬核节点）→ Pass 4 零 Token 静态门禁（Pedagogy Linter，拦截封闭是非题、提前漏答案、采分点越界或板书超限，最多局部重写 1 次），无 Key 时保持本地确定性回退。
+- **三层解耦运行时（`/v1/lesson/turn`）**：
+  - Tier 0：5ms 本地快筛，仅拦截空输入、元意图、明确拒答及无 Key 离线回退；凡配置 API Key 且给出实质回答，严禁本地规则直接放行，必须 100% 走 Fast Judge LLM（`temperature=0`、`max_tokens<=150`）。
+  - Tier 1/2：Fast Judge 语义裁判 + 确定性状态机熔断（2 轮卡壳 `downgrade_2nd_fail` 降级二选一/找茬，3 轮卡壳 `fuse_3rd_fail` 2 句话直给因果并强制放行、记入 Error Gene 并排入 R1 隐藏章节名乱序盲抽队列）。
+  - Tier 3：Guarded 前台导师（严格服从 `state_directive`，保留流式 `<think>` 剥离与防泄露改写，`feynman_closed_book` 强制输出空板书 `[]`）。
+- **Web 三区极简台红线**：
+  - 闭卷费曼自动遮罩微板书，讲完再揭晓漏点；
+  - 右下区实时展示 Live Rubric 点亮状态与「今日已修正盲区：X 次」；
+  - 裁判推理期立即显示「已提交 · 正在核对因果」微反馈；
+  - 纯键盘回车提交为一等公民，默认空格 Push-to-Talk 严格焦点隔离（任何输入框/文本框内敲空格绝不触发录音）；
+  - 严禁引入外网 CDN；`outputs/02-语音家教体验小样.html` 与 `outputs/同桌老师.app/Contents/Resources/app/index.html` 保持字节完全一致。
+
+## 5. Git 门禁
+- **严禁自动执行 `git commit` 或 `git push`**，所有改动必须停留在本地工作区等待人工浏览器实测确认后再由用户下达提交指令。

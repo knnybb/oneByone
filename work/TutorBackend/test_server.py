@@ -2104,6 +2104,416 @@ class TutorBackendUnitTests(unittest.TestCase):
             gw.shutdown()
             gw.server_close()
 
+    def _start_queued_chat_gateway(
+        self,
+        responses: list[str],
+    ) -> tuple[ThreadingHTTPServer, int, list[dict[str, object]]]:
+        captured: list[dict[str, object]] = []
+        queue = list(responses)
+        lock = threading.Lock()
+
+        class _QueuedGatewayHandler(BaseHTTPRequestHandler):
+            def log_message(self, _fmt: str, *_args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                req_json = json.loads(self.rfile.read(length).decode("utf-8"))
+                with lock:
+                    captured.append(req_json)
+                    content_str = queue.pop(0) if queue else "{}"
+                if req_json.get("stream"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.end_headers()
+                    chunk = json.dumps(
+                        {"choices": [{"delta": {"content": content_str}}]},
+                        ensure_ascii=False,
+                    )
+                    self.wfile.write(f"data: {chunk}\n\n".encode("utf-8"))
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                else:
+                    body = json.dumps(
+                        {"choices": [{"message": {"content": content_str}}]},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+        gw = ThreadingHTTPServer(("127.0.0.1", 0), _QueuedGatewayHandler)
+        threading.Thread(target=gw.serve_forever, daemon=True).start()
+        return gw, int(gw.server_address[1]), captured
+
+    @staticmethod
+    def _parse_sse_events(raw_bytes: bytes) -> list[tuple[str, dict[str, object]]]:
+        events: list[tuple[str, dict[str, object]]] = []
+        for block in raw_bytes.decode("utf-8").split("\n\n"):
+            if not block.strip():
+                continue
+            ev_name = "message"
+            data_lines: list[str] = []
+            for ln in block.splitlines():
+                if ln.startswith("event:"):
+                    ev_name = ln[6:].strip()
+                elif ln.startswith("data:"):
+                    data_lines.append(ln[5:].strip())
+            if data_lines:
+                raw_data = "\n".join(data_lines).strip()
+                if not raw_data or raw_data == "[DONE]":
+                    continue
+                events.append((ev_name, json.loads(raw_data)))
+        return events
+
+    def test_pass4_pedagogy_linter_catches_closed_prompt_answer_leak_and_bounds(self) -> None:
+        import pedagogy
+
+        closed_node = {
+            "node_id": "n-1",
+            "hidden_topic_label": "TCP 三次握手",
+            "try_first_prompt": "是不是客户端发完 SYN 就直接进入 ESTABLISHED？",
+            "board_lines": ["line1", "line2", "line3"],
+            "rubric_points": [
+                {"id": "p1", "claim": "历史失效 SYN", "required_logic": "识别历史请求"},
+                {"id": "p2", "claim": "RST 拒绝建连", "required_logic": "发回 RST 释放资源"},
+            ],
+            "common_traps": [{"type": "reversed_causality", "pattern": "混淆两次握手与三次握手"}],
+            "r5_verify_twist": "如果第二次握手包携带了数据会带来什么额外风险？",
+        }
+        closed_codes = {iss["code"] for iss in pedagogy.lint_compiled_node(closed_node)}
+        self.assertIn("closed_yes_no_prompt", closed_codes)
+
+        leak_node = {
+            **closed_node,
+            "try_first_prompt": "当历史失效 SYN 迟到时，若直接建连却不发 RST 拒绝建连，服务端会出现什么后果？",
+        }
+        leak_codes = {iss["code"] for iss in pedagogy.lint_compiled_node(leak_node)}
+        self.assertIn("prompt_leaks_rubric", leak_codes)
+
+        bounds_node = {
+            **closed_node,
+            "try_first_prompt": "某旧连接请求滞留 30 秒后抵达服务端，服务端如何识别并避免白白分配内存？",
+            "rubric_points": [{"id": "p1", "claim": "唯一要点", "required_logic": "只有1条应越界"}],
+            "board_lines": ["1", "2", "3", "4", "5", "6"],
+        }
+        bounds_codes = {iss["code"] for iss in pedagogy.lint_compiled_node(bounds_node)}
+        self.assertIn("rubric_count_out_of_bounds", bounds_codes)
+        self.assertIn("board_lines_out_of_bounds", bounds_codes)
+
+        bundle_lint = pedagogy.lint_compiled_nodes([closed_node, leak_node])
+        self.assertFalse(bundle_lint["passed"])
+        self.assertFalse(bundle_lint["node_count_ok"])
+
+        repaired = pedagogy.repair_compiled_node_deterministic(closed_node, None, 0)
+        self.assertEqual(pedagogy.lint_compiled_node(repaired), [])
+
+    def test_lesson_plan_four_pass_compiler_gateway_triggers_single_pass4_rewrite(self) -> None:
+        pass1_json = json.dumps({
+            "causal_chains": [
+                {
+                    "chain_id": "c1",
+                    "topic_label": "历史 SYN 防呆",
+                    "premise": "旧 SYN 报文因网络滞留晚到服务端",
+                    "mechanism": "三次握手等待客户端对 SYN-ACK 的二次确认并允许 RST",
+                    "outcome": "避免服务端白白开启半死连接",
+                    "failure_boundary": "若只用两次握手且无状态校验则资源泄漏",
+                },
+                {
+                    "chain_id": "c2",
+                    "topic_label": "慢启动与拥塞避免",
+                    "premise": "建连初期不知链路瓶颈带宽",
+                    "mechanism": "指数翻倍逼近 ssthresh 后转线性探测",
+                    "outcome": "在不压垮路由器队列的前提下探明可用带宽",
+                    "failure_boundary": "偶发随机丢包误触发乘性减半",
+                },
+                {
+                    "chain_id": "c3",
+                    "topic_label": "TIME_WAIT 2MSL",
+                    "premise": "主动关闭方发出最后一次 ACK",
+                    "mechanism": "停留 2MSL 等待重传 FIN 并排空旧分组",
+                    "outcome": "防止新旧四元组报文串线",
+                    "failure_boundary": "短连接过多耗尽本地 ephemeral port",
+                },
+            ]
+        }, ensure_ascii=False)
+
+        pass2_json = json.dumps({
+            "traps": [
+                {
+                    "chain_id": "c1",
+                    "concept_confusion": "把三次握手当成纯粹为了双方都打个招呼",
+                    "reversed_causality": "忽略旧 SYN 滞留前提直接说防丢包",
+                    "keyword_stuffing": "只背 SYN SYN-ACK ACK 不讲 RST 回退",
+                },
+                {
+                    "chain_id": "c2",
+                    "concept_confusion": "把流量控制 rwnd 混成拥塞控制 cwnd",
+                    "reversed_causality": "以为到达 ssthresh 会立刻清零窗口",
+                    "keyword_stuffing": "只会背慢启动指数增长",
+                },
+                {
+                    "chain_id": "c3",
+                    "concept_confusion": "以为 TIME_WAIT 只是让服务端休息一下",
+                    "reversed_causality": "把客户端等待当成服务端等待",
+                    "keyword_stuffing": "只背 2MSL 数字不说最后 ACK 丢失",
+                },
+            ]
+        }, ensure_ascii=False)
+
+        # Pass 3 intentionally introduces a Pass-4 defect on node-1 (closed yes/no prompt)
+        pass3_defective = json.dumps({
+            "nodes": [
+                {
+                    "node_id": "n-1",
+                    "hidden_topic_label": "历史 SYN 防呆",
+                    "try_first_prompt": "是不是只需要两次握手就能建立可靠连接？",
+                    "board_lines": ["旧 SYN 滞留 -> 服务端回 SYN-ACK", "客户端识别过期序号 -> 回 RST", "资源零泄漏"],
+                    "rubric_points": [
+                        {"id": "p1", "claim": "历史 SYN 滞留", "required_logic": "解释旧连接请求延迟到达"},
+                        {"id": "p2", "claim": "RST 拒绝误建连", "required_logic": "客户端校验确认号后否定建连"},
+                    ],
+                    "common_traps": [{"type": "reversed_causality", "pattern": "忽视旧报文滞留前提"}],
+                    "r5_verify_twist": "如果客户端在回 ACK 后立即失联，服务端怎么收敛？",
+                },
+                {
+                    "node_id": "n-2",
+                    "hidden_topic_label": "慢启动与拥塞避免",
+                    "try_first_prompt": "如果新连接一上来直接按最大窗口发包，路由器在哪个环节最先崩？",
+                    "board_lines": ["未知瓶颈 -> cwnd 指数探测", "触及 ssthresh -> 改线性 +1", "丢包 -> 乘性减半"],
+                    "rubric_points": [
+                        {"id": "p1", "claim": "链路瓶颈未知", "required_logic": "解释初始不知道路由器队列余量"},
+                        {"id": "p2", "claim": "门限切换线性", "required_logic": "讲清 ssthresh 前后增长速率切换"},
+                    ],
+                    "common_traps": [{"type": "concept_confusion", "pattern": "混淆 rwnd 与 cwnd"}],
+                    "r5_verify_twist": "高带宽高延迟链路为何更怕随机无线丢包？",
+                },
+                {
+                    "node_id": "n-3",
+                    "hidden_topic_label": "TIME_WAIT 2MSL",
+                    "try_first_prompt": "主动关闭方发完最后包就立刻销毁连接表项，紧接着同端口复用会发生什么事故？",
+                    "board_lines": ["ACK 途中丢失 -> 服务端重传 FIN", "2MSL 等待重传并清空旧包", "保护新四元组不串线"],
+                    "rubric_points": [
+                        {"id": "p1", "claim": "末包丢失重传", "required_logic": "响应服务端重传 FIN"},
+                        {"id": "p2", "claim": "排空在途旧包", "required_logic": "阻止旧连接残留分组污染新连接"},
+                    ],
+                    "common_traps": [{"type": "keyword_stuffing", "pattern": "只背 2MSL 不讲串线或 FIN 重传"}],
+                    "r5_verify_twist": "为什么盲目开启 tw_recycle 会在 NAT 下丢包？",
+                },
+            ]
+        }, ensure_ascii=False)
+
+        pass4_fixed = json.dumps({
+            "nodes": [
+                {
+                    "node_id": "n-1",
+                    "hidden_topic_label": "历史 SYN 防呆",
+                    "try_first_prompt": "假设 20 秒前因拥塞迷路的连接发起请求今天突然抵达服务端，此时服务端该如何避免白白开启一条僵尸会话？",
+                    "board_lines": ["旧发起请求滞留 -> 服务端回确认", "客户端校验序列无匹配 -> 主动否定", "释放半连接资源"],
+                    "rubric_points": [
+                        {"id": "p1", "claim": "历史 SYN 滞留", "required_logic": "解释旧连接请求延迟到达"},
+                        {"id": "p2", "claim": "RST 拒绝误建连", "required_logic": "客户端校验确认号后否定建连"},
+                    ],
+                    "common_traps": [{"type": "reversed_causality", "pattern": "忽视旧报文滞留前提"}],
+                    "r5_verify_twist": "如果客户端在回 ACK 后立即失联，服务端怎么收敛？",
+                }
+            ]
+        }, ensure_ascii=False)
+
+        gw, gw_port, captured = self._start_queued_chat_gateway([pass1_json, pass2_json, pass3_defective, pass4_fixed])
+        try:
+            os.environ["GLM_API_KEY"] = "test-key"
+            os.environ["GLM_BASE_URL"] = f"http://127.0.0.1:{gw_port}/chat/completions"
+            article = ("TCP 协议通过三次握手确认历史连接状态，通过慢启动与拥塞避免探测链路容量，并通过 TIME_WAIT 等待 2MSL 防止报文串线。" * 35)
+            status, _, data = self._raw_request(
+                "POST",
+                "/v1/lesson/plan",
+                body=json.dumps({
+                    "material_title": "TCP 状态机核心机制",
+                    "material_text": article,
+                    "stream": True,
+                }).encode("utf-8"),
+                headers={
+                    "Authorization": "Bearer test-secret-token",
+                    "Content-Type": "application/json",
+                },
+            )
+            self.assertEqual(status, 200)
+            events = self._parse_sse_events(data)
+            phases = [ev[1].get("phase") for ev in events if ev[0] == "status"]
+            self.assertEqual(phases, ["pass1", "pass2", "pass3", "pass4"])
+            plan_events = [ev[1] for ev in events if ev[0] == "plan"]
+            self.assertEqual(len(plan_events), 1)
+            plan = plan_events[0]
+            self.assertFalse(plan["degraded"])
+            self.assertEqual(len(captured), 4, "Should invoke Pass 1, 2, 3 plus 1 Pass-4 rewrite")
+            self.assertEqual(plan["compiler_trace"]["rewrite_attempts"], 1)
+            self.assertTrue(plan["compiler_trace"]["lint_passed"])
+            self.assertEqual(len(plan["nodes"]), 3)
+            for node in plan["nodes"]:
+                for key in (
+                    "node_id",
+                    "hidden_topic_label",
+                    "try_first_prompt",
+                    "board_lines",
+                    "rubric_points",
+                    "common_traps",
+                    "r5_verify_twist",
+                ):
+                    self.assertIn(key, node)
+            self.assertNotIn("是不是", plan["nodes"][0]["try_first_prompt"])
+        finally:
+            gw.shutdown()
+            gw.server_close()
+
+    def test_upgraded_judge_keyword_stuffing_feynman_blind_downgrade_and_fuse(self) -> None:
+        responses = [
+            # [0, 1] Turn 1: Judge spots keyword_stuffing -> Tutor probe_r4
+            json.dumps({
+                "meta_intent": "none",
+                "matched_ids": [],
+                "missing_ids": ["p1", "p2"],
+                "answer_quality": "keyword_stuffing",
+                "misconceptions": [{"type": "missing_boundary", "note": "只背术语未讲先后顺序"}],
+                "mastery_attribution": "missed",
+                "confidence": 0.91,
+            }, ensure_ascii=False),
+            json.dumps({
+                "spoken_reply": "你只报了术语名，但没说先改哪个后改哪个。如果先删缓存在先，并发读会拿什么回填？",
+                "board_anchor": "先删缓存会回填什么？",
+                "board_lines": ["先删缓存 -> 并发读穿透", "旧值回写覆盖 -> 长期脏数据"],
+            }, ensure_ascii=False),
+            # [2] Turn 2: Fast-filter classifies "我来费曼复述一遍" as meta/feynman (skips Judge!) -> Tutor feynman_closed_book
+            json.dumps({
+                "spoken_reply": "进入闭卷费曼时刻！右侧板书已遮罩，用你自己的话从头讲清并发双写为什么会脏。",
+                "board_anchor": "闭卷费曼复述中",
+                "board_lines": ["这条会被闭卷门禁强制清空"],
+            }, ensure_ascii=False),
+            # [3, 4] Turn 3: Subtle meta request bypasses regex -> Fast Judge returns request_analogy -> NOT off_topic
+            json.dumps({
+                "meta_intent": "request_analogy",
+                "matched_ids": [],
+                "missing_ids": ["p1", "p2"],
+                "answer_quality": "partial_reasoning",
+                "misconceptions": [],
+                "mastery_attribution": "meta_action",
+                "confidence": 0.94,
+            }, ensure_ascii=False),
+            json.dumps({
+                "spoken_reply": "把它想成菜单和厨房：后厨价格刚改好，必须先改菜单再撕旧便利贴。",
+                "board_anchor": "菜单落盘 vs 撕掉便利贴",
+                "board_lines": ["后厨落新价 -> 撕旧贴纸", "读者重新看菜单 -> 刷新贴纸"],
+            }, ensure_ascii=False),
+            # [5, 6] Turn 4: attempt_count=2 -> downgrade_2nd_fail
+            json.dumps({
+                "meta_intent": "none",
+                "matched_ids": [],
+                "missing_ids": ["p1", "p2"],
+                "answer_quality": "reversed_causality",
+                "misconceptions": [{"type": "reversed_causality", "note": "把删缓存放到了最前面"}],
+                "mastery_attribution": "missed",
+                "confidence": 0.89,
+            }, ensure_ascii=False),
+            json.dumps({
+                "spoken_reply": "这里先把顺序挑明二选一：并发安全靠 A 还是 B？提示：看旧值会不会在事务提交前写入。",
+                "board_anchor": "二选一：A 先删后改 vs B 先改后删",
+                "board_lines": ["A: 先删 -> 读回填旧值", "B: 先改 DB -> 再删缓存"],
+            }, ensure_ascii=False),
+            # [7, 8] Turn 5: attempt_count=3 -> fuse_3rd_fail
+            json.dumps({
+                "meta_intent": "none",
+                "matched_ids": [],
+                "missing_ids": ["p1", "p2"],
+                "answer_quality": "vague_guess",
+                "misconceptions": [{"type": "missing_boundary", "note": "仍未说出先改库后删缓存"}],
+                "mastery_attribution": "missed",
+                "confidence": 0.88,
+            }, ensure_ascii=False),
+            json.dumps({
+                "spoken_reply": "核心因果只有两句：必须先更新数据库让真值落盘，再删除缓存使下一次读触发最新回填。已记入明日 R1 乱序盲抽队列，我们切下一节点。",
+                "board_anchor": "先改 DB 再删缓存（记入 R1）",
+                "board_lines": ["1. 先更新数据库落盘新值", "2. 再删除缓存防旧值回填"],
+            }, ensure_ascii=False),
+        ]
+
+        gw, gw_port, captured = self._start_queued_chat_gateway(responses)
+        try:
+            os.environ["GLM_API_KEY"] = "test-key"
+            os.environ["GLM_BASE_URL"] = f"http://127.0.0.1:{gw_port}/chat/completions"
+
+            base_payload = {
+                "course_id": "redis",
+                "course_name": "Redis 缓存与双写一致性",
+                "step_index": 0,
+                "mode": "ask",
+                "rubric_points": [
+                    {"id": "p1", "claim": "先更新数据库", "required_logic": "真值必须先落盘"},
+                    {"id": "p2", "claim": "再删除缓存", "required_logic": "避免读并发把旧值重新回填进缓存"},
+                ],
+                "expected_keywords": ["先更新数据库", "再删除缓存"],
+                "attempt_count": 1,
+                "recent_partial_hits": [],
+                "stream": True,
+            }
+
+            def _call_turn(overrides: dict[str, object]) -> dict[str, object]:
+                req_body = {**base_payload, **overrides}
+                status, _, data = self._raw_request(
+                    "POST",
+                    "/v1/lesson/turn",
+                    body=json.dumps(req_body, ensure_ascii=False).encode("utf-8"),
+                    headers={
+                        "Authorization": "Bearer test-secret-token",
+                        "Content-Type": "application/json",
+                    },
+                )
+                self.assertEqual(status, 200)
+                turn_events = [ev[1] for ev in self._parse_sse_events(data) if ev[0] == "turn"]
+                self.assertEqual(len(turn_events), 1)
+                return turn_events[0]
+
+            t_stuff = _call_turn({"student_answer": "Cache-Aside 和 Canal 延迟双删嘛", "attempt_count": 1})
+            self.assertFalse(t_stuff["accepted"])
+            self.assertEqual(t_stuff["judgeMeta"]["answerQuality"], "keyword_stuffing")
+            self.assertEqual(t_stuff["errorType"], "concept_confusion")
+            self.assertEqual(t_stuff["stateDirective"], "probe_r4")
+            self.assertEqual(captured[0]["temperature"], 0)
+            self.assertLessEqual(captured[0]["max_tokens"], 150)
+
+            t_feynman = _call_turn({"student_answer": "我来费曼复述一遍这个机制", "attempt_count": 1})
+            self.assertFalse(t_feynman["accepted"])
+            self.assertEqual(t_feynman["stateDirective"], "feynman_closed_book")
+            self.assertEqual(t_feynman["boardLines"], [])
+            tutor_sys_2 = captured[2]["messages"][0]["content"]
+            self.assertIn("feynman_closed_book", tutor_sys_2)
+
+            t_analogy = _call_turn({"student_answer": "日常点外卖送餐时厨房和前台也会这样吗，能先顺一下思路吗", "attempt_count": 1})
+            self.assertFalse(t_analogy["accepted"])
+            self.assertNotEqual(t_analogy["errorType"], "off_topic")
+            self.assertEqual(t_analogy["stateDirective"], "meta_request_analogy")
+
+            t_down = _call_turn({"student_answer": "我觉得先删缓存就一定不会脏", "attempt_count": 2})
+            self.assertFalse(t_down["accepted"])
+            self.assertEqual(t_down["stateDirective"], "downgrade_2nd_fail")
+            tutor_sys_4 = captured[6]["messages"][0]["content"]
+            self.assertIn("downgrade_2nd_fail", tutor_sys_4)
+
+            t_fuse = _call_turn({"student_answer": "还是说不清，反正跟缓存有关", "attempt_count": 3})
+            self.assertTrue(t_fuse["accepted"])
+            self.assertTrue(t_fuse["scaffoldedPass"])
+            self.assertTrue(t_fuse["enqueueR1Blind"])
+            self.assertEqual(t_fuse["stateDirective"], "fuse_3rd_fail")
+            self.assertEqual(t_fuse["dueReviewHours"], 24)
+            self.assertEqual(t_fuse["nextAction"], "advance")
+            self.assertIn("先更新数据库", t_fuse["speech"])
+            tutor_sys_5 = captured[8]["messages"][0]["content"]
+            self.assertIn("fuse_3rd_fail", tutor_sys_5)
+        finally:
+            gw.shutdown()
+            gw.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -111,6 +111,12 @@ class WebUIRound5GateTests(unittest.TestCase):
             "toggleTryFirstMode",
             "startR1BlindShuffle",
             "isEditableTarget",
+            "openArticleCompilerModal",
+            "compileArticleAndStart",
+            "articleCompilerModal",
+            "已提交 · 正在核对因果",
+            "今日已修正盲区",
+            "restoreGoldenRedisDemo",
         ):
             self.assertIn(marker, html_text, f"Missing expected feature marker: {marker}")
 
@@ -255,7 +261,7 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 
 vm.runInNewContext(
-  jsCode + "\n; globalThis.__export = { COURSES, state, evaluateAnswerDetailed, scriptedTurnDecide, clearGraduatedClues, requestGraduatedHint, publishBoard, advanceBoardRevealAlongPlan, revealEntireBoard, renderWorkspace, renderErrorGeneBar, runVerificationSandboxEngine, curCourse, curStep, selectCourse, createWsolaProcessor, timeStretchInt16PCM, encodeWavMono16k, uint8ToBase64, buildEffectiveVoiceInstruction, VOICE_TONE_PRESETS, applyVoiceTonePreset, toggleTryFirstMode, startFeynman, startR1BlindShuffle, resetSilenceTimer, isEditableTarget };",
+  jsCode + "\n; globalThis.__export = { COURSES, state, evaluateAnswerDetailed, scriptedTurnDecide, clearGraduatedClues, requestGraduatedHint, publishBoard, advanceBoardRevealAlongPlan, revealEntireBoard, renderWorkspace, renderErrorGeneBar, runVerificationSandboxEngine, curCourse, curStep, selectCourse, createWsolaProcessor, timeStretchInt16PCM, encodeWavMono16k, uint8ToBase64, buildEffectiveVoiceInstruction, VOICE_TONE_PRESETS, applyVoiceTonePreset, toggleTryFirstMode, startFeynman, startR1BlindShuffle, resetSilenceTimer, isEditableTarget, compileArticleOfflineFallback, loadCompiledPlanIntoDesk, restoreGoldenRedisDemo };",
   sandbox
 );
 const api = sandbox.__export;
@@ -339,7 +345,33 @@ const leftHtml = sandbox.document.getElementById('panelContainer').innerHTML;
 const evHtml = sandbox.document.getElementById('evidenceCanvasZone').innerHTML;
 const rubricHtml = sandbox.document.getElementById('liveRubricZone').innerHTML;
 assert.ok(leftHtml.length > 80 && evHtml.includes('动态微板书') && rubricHtml.includes('实时过关清单'));
-assert.ok(rubricHtml.includes('今日纠偏'), '右下角应显示有效纠偏计数器');
+assert.ok(rubricHtml.includes('今日已修正盲区'), '右下角应显示今日已修正盲区计数器');
+
+// 5c. 编译文章离线回退 -> 3-5 硬核节点 IR、加载入三区台、恢复默认 Redis 课、粘贴框焦点隔离
+const sampleArticle = [
+  '一、为什么 TCP 三次握手能防历史失效连接？',
+  '前提是客户端早期发送的旧 SYN 报文可能因网络延迟滞留。核心机制是服务端回传 SYN-ACK 后等待客户端对 ACK 的确认，如果客户端发现这是历史序号就会回 RST，从而避免服务端误分配连接资源。失效边界在于如果网络丢弃全部 RST 且超时未清理半连接队列，就会占满 SYN Queue。',
+  '',
+  '二、为什么拥塞控制要先慢启动再拥塞避免？',
+  '因为初始发送方不知道链路瓶颈带宽，直接满窗口发送会导致路由器队列瞬间溢出丢包。慢启动每收到一个 ACK 将 cwnd 指数翻倍，直到触及 ssthresh 门限，随后转为每 RTT 加 1 的线性探测。如果在未触及门限前误判偶发丢包为拥塞，吞吐量会断崖下跌。',
+  '',
+  '三、为什么 TIME_WAIT 要持续 2MSL？',
+  '最后一个 ACK 可能在途中丢失，服务端超时重传 FIN 后客户端必须仍处于可响应状态；同时 2MSL 足以让本连接残留在网络中的旧分组自然消亡，避免被复用四元组的新连接误收。如果服务端主动关闭过多且禁用复用，就会耗尽可用本地端口。'
+].join('\\n');
+const compiledPlan = api.compileArticleOfflineFallback(sampleArticle, 'TCP 传输机制笔记.md');
+assert.ok(compiledPlan && Array.isArray(compiledPlan.nodes), '离线编译器应返回 nodes 数组');
+assert.ok(compiledPlan.nodes.length >= 3 && compiledPlan.nodes.length <= 5, '编译节点数应在 3-5 之间');
+const firstNode = compiledPlan.nodes[0];
+assert.ok(firstNode.hidden_topic_label && firstNode.try_first_prompt && Array.isArray(firstNode.rubric_points), '编译节点应包含标准 IR 字段');
+assert.ok(Array.isArray(firstNode.board_lines) && firstNode.board_lines.length >= 1 && firstNode.board_lines.length <= 5, '微板书应在 1-5 行');
+assert.ok(firstNode.r5_verify_twist && !/^(是不是|对不对|能否)/.test(firstNode.try_first_prompt), 'try_first_prompt 不得为是非题且应含 R5 扭转题');
+assert.strictEqual(api.isEditableTarget({ tagName: 'TEXTAREA', id: 'compilerArticleInput', isContentEditable: false }), true, '粘贴文章框内应隔离空格录音快捷键');
+assert.strictEqual(api.loadCompiledPlanIntoDesk(compiledPlan, 'TCP 传输机制笔记.md'), true, 'loadCompiledPlanIntoDesk 应返回 true');
+assert.ok(api.curCourse().name.includes('TCP'), '加载编译课后当前课程名应更新为新文章标题');
+assert.strictEqual(api.curCourse().steps.length, compiledPlan.nodes.length, '三区台步数应与编译节点数一致');
+api.restoreGoldenRedisDemo();
+assert.strictEqual(api.curCourse().id, 'redis', '恢复示范课应切回 redis');
+assert.ok(api.curCourse().name.includes('Redis'), '恢复示范课后课程名应恢复为 Redis 黄金示范课');
 
 assert.strictEqual(api.isEditableTarget({ tagName: 'INPUT' }), true);
 assert.strictEqual(api.isEditableTarget({ tagName: 'TEXTAREA' }), true);

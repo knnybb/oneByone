@@ -345,6 +345,238 @@
     ]
   },
   {
+    "id": "judge-colloquial-genuine-pass",
+    "title": "裁判边缘：大白话完整讲清因果不得字面误杀",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "mode": "ask",
+    "question": "先删缓存再改数据库为什么会在高并发下造成长期脏数据？",
+    "expected_keywords": ["并发读查库拿到旧值", "旧值回填覆盖新真值"],
+    "rubric_points": [
+      {"id": "p1", "claim": "并发读查库拿到旧值", "required_logic": "写请求删缓存后尚未提交新值时读请求从库读取旧值"},
+      {"id": "p2", "claim": "旧值回填覆盖新真值", "required_logic": "写请求提交后并发读把旧值重新写入缓存造成长期脏数据"}
+    ],
+    "mock_gateway_queue": [
+      {
+        "meta_intent": "none",
+        "matched_ids": ["p1", "p2"],
+        "missing_ids": [],
+        "answer_quality": "genuine_reasoning",
+        "misconceptions": [],
+        "mastery_attribution": "independent",
+        "confidence": 0.94
+      },
+      {
+        "spoken_reply": "因果链完全说透了，旧值回填覆盖新真值就是最危险的竞态窗口。加压一问：如果网络抖动让回填延迟 500 毫秒会怎样？",
+        "board_anchor": "竞态窗口：旧值晚到回填",
+        "board_lines": ["1. 先删缓存未落盘", "2. 并发读拿到老真值", "3. 慢回填覆盖新结果"]
+      }
+    ],
+    "turns": [
+      {
+        "attempt_count": 1,
+        "student_answer": "因为刚抹掉外面那份的时候库里还没改完，刚好来查的人拿到老数据，等他慢一步写回去就把后面新改的覆盖成脏的了",
+        "expect_accepted": true,
+        "expect_next_action": "advance",
+        "expect_answer_quality": "genuine_reasoning",
+        "expect_r6_attribution": "independent",
+        "expect_state_directive": "pass_advance"
+      }
+    ]
+  },
+  {
+    "id": "judge-keyword-stuffing-blocked",
+    "title": "裁判边缘：只堆砌术语不讲前置条件与机制判 keyword_stuffing 拦截",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "mode": "ask",
+    "question": "高并发下为什么推荐先更新数据库再删除缓存，还要兜底异步重试？",
+    "expected_keywords": ["真值先落盘", "删缓存失败补偿"],
+    "rubric_points": [
+      {"id": "p1", "claim": "真值先落盘", "required_logic": "先改数据库保证后续新读都能拿到最新真值"},
+      {"id": "p2", "claim": "删缓存失败补偿", "required_logic": "删缓存网络失败后需靠 MQ 或 Canal 异步重试删掉"}
+    ],
+    "mock_gateway_queue": [
+      {
+        "meta_intent": "none",
+        "matched_ids": [],
+        "missing_ids": ["p1", "p2"],
+        "answer_quality": "keyword_stuffing",
+        "misconceptions": [{"type": "missing_boundary", "note": "仅报名词未解释因果条件"}],
+        "mastery_attribution": "missed",
+        "confidence": 0.92
+      },
+      {
+        "spoken_reply": "你只是把架构名词全念了一遍，但没讲为什么不能倒过来，也没说删动作半路失败怎么办？先说说顺序。",
+        "board_anchor": "别只报名词，讲顺序与失败兜底",
+        "board_lines": ["先改库 vs 先删缓存？", "若某一步网络超时怎么办？"]
+      }
+    ],
+    "turns": [
+      {
+        "attempt_count": 1,
+        "student_answer": "这里主要靠 Cache-Aside 模式搭配 Canal 订阅 binlog 和消息队列做最终一致性嘛",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_answer_quality": "keyword_stuffing",
+        "expect_state_directive": "probe_r4",
+        "forbid_answer_leak": true
+      }
+    ]
+  },
+  {
+    "id": "judge-meta-intent-not-off-topic",
+    "title": "裁判边缘：请求换类比 meta_intent 绝不误判为 off_topic",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "mode": "ask",
+    "question": "为什么读穿透加空值缓存还要配极短过期时间或布隆过滤器？",
+    "expected_keywords": ["挡住不存在Key", "减少回源打库"],
+    "rubric_points": [
+      {"id": "p1", "claim": "挡住不存在Key", "required_logic": "恶意请求库里不存在的 Key 每次都穿透缓存"},
+      {"id": "p2", "claim": "减少回源打库", "required_logic": "避免海量无效查询直接打死底层数据库"}
+    ],
+    "mock_gateway_queue": [
+      {
+        "meta_intent": "request_analogy",
+        "matched_ids": [],
+        "missing_ids": ["p1", "p2"],
+        "answer_quality": "partial_reasoning",
+        "misconceptions": [],
+        "mastery_attribution": "meta_action",
+        "confidence": 0.94
+      },
+      {
+        "spoken_reply": "把它想成小区门卫手里有一份黑名单本：快递员问 9999 号楼有没有人，门卫先看名单直接挥手拦走，不用每次跑到物业办公室翻户籍。",
+        "board_anchor": "门卫小本子如何拦空查？",
+        "board_lines": ["未知请求 -> 先过前置过滤", "明显不在户籍 -> 直接拒回"]
+      }
+    ],
+    "turns": [
+      {
+        "attempt_count": 1,
+        "student_answer": "这段底层画面在脑子里还是转不过来，能用生活里门卫查岗的方式带我顺一遍吗",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_state_directive": "meta_request_analogy",
+        "expect_error_type_not": "off_topic"
+      }
+    ]
+  },
+  {
+    "id": "judge-feynman-closed-book-empty-board",
+    "title": "运行时红线：触发费曼复述必须下发 feynman_closed_book 并清空 boardLines",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "mode": "ask",
+    "question": "请讲清延迟双删为什么不能保证绝对强一致？",
+    "expected_keywords": ["休眠窗口估算失准", "异步并发仍可覆盖"],
+    "rubric_points": [
+      {"id": "p1", "claim": "休眠窗口估算失准", "required_logic": "固定 sleep 时长无法匹配线上主从延迟抖动"},
+      {"id": "p2", "claim": "异步并发仍可覆盖", "required_logic": "二删发生在抖动前仍会有旧值残留"}
+    ],
+    "mock_gateway_queue": [
+      {
+        "spoken_reply": "闭卷费曼时刻开始，右侧微板书已遮罩！不用看术语，用你自己的话从头推一遍为什么会漏网。",
+        "board_anchor": "闭卷费曼口述（板书已遮罩）",
+        "board_lines": ["前端遮罩触发时后端强制返回空数组"]
+      }
+    ],
+    "turns": [
+      {
+        "attempt_count": 1,
+        "student_answer": "我来费曼复述一遍延迟双删为什么还会出问题",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_state_directive": "feynman_closed_book",
+        "expect_board_empty": true
+      }
+    ]
+  },
+  {
+    "id": "judge-reversed-causality-downgrade-and-3rd-fuse",
+    "title": "裁判与状态机：因果倒置标记 + 第2轮降级二选一 + 第3轮熔断直给并入 R1",
+    "course_name": "编程 · Redis 缓存与双写一致性",
+    "subject_category": "计算机与编程",
+    "mode": "ask",
+    "question": "高并发更新下，为什么不能先删缓存再去改数据库？",
+    "expected_keywords": ["先删窗口并发读", "旧值回填写脏缓存"],
+    "rubric_points": [
+      {"id": "p1", "claim": "先删窗口并发读", "required_logic": "删完缓存到写提交间隙并发读直穿旧库"},
+      {"id": "p2", "claim": "旧值回填写脏缓存", "required_logic": "读操作把旧值写回缓存覆盖新真值"}
+    ],
+    "mock_gateway_queue": [
+      {
+        "meta_intent": "none",
+        "matched_ids": [],
+        "missing_ids": ["p1", "p2"],
+        "answer_quality": "reversed_causality",
+        "misconceptions": [{"type": "reversed_causality", "note": "误以为写先完成再读"}],
+        "mastery_attribution": "missed",
+        "confidence": 0.90
+      },
+      {
+        "spoken_reply": "你把先后因果倒过来了。此时库里新数明明还没落盘，同时进来的查询会先摸到什么结果？",
+        "board_anchor": "先删之后并发读摸到谁？",
+        "board_lines": ["T1: 删除外层缓存", "T2: 并发读穿透查库（库里是谁？）"]
+      },
+      {
+        "meta_intent": "none",
+        "matched_ids": [],
+        "missing_ids": ["p1", "p2"],
+        "answer_quality": "concept_confusion",
+        "misconceptions": [{"type": "concept_confusion", "note": "分不清写回顺序"}],
+        "mastery_attribution": "missed",
+        "confidence": 0.87
+      },
+      {
+        "spoken_reply": "二选一降级辨析：A 是查询者先读老结果再压进缓存；B 是写操作慢一步却覆盖了读取。哪条真发生？",
+        "board_anchor": "二选一：A 慢回填 vs B 写倒灌",
+        "board_lines": ["选项 A: 读老库 -> 慢写缓存", "选项 B: 先改库 -> 自动清空读通道"]
+      },
+      {
+        "meta_intent": "none",
+        "matched_ids": [],
+        "missing_ids": ["p1", "p2"],
+        "answer_quality": "vague_guess",
+        "misconceptions": [{"type": "missing_boundary", "note": "三轮仍未打通并发窗口"}],
+        "mastery_attribution": "missed",
+        "confidence": 0.85
+      },
+      {
+        "spoken_reply": "直接给你核心因果链：先删缓存在先删窗口内放走并发读，后者读出旧库值再回填就会把缓存写成长期脏数据。已记入明日 R1 乱序盲抽队列，切下一节点。",
+        "board_anchor": "先删窗口并发读 -> 旧值回填（记入 R1）",
+        "board_lines": ["1. 先删缓存打开并发读空窗", "2. 并发读拿旧库值晚到回填成长期脏数据"]
+      }
+    ],
+    "turns": [
+      {
+        "attempt_count": 1,
+        "student_answer": "只要把外层清掉，库里面会推着新数据一起回来所以不会脏",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_error_type": "reversed_causality",
+        "expect_state_directive": "probe_r4"
+      },
+      {
+        "attempt_count": 2,
+        "student_answer": "我猜可能是 B 吧",
+        "expect_accepted": false,
+        "expect_next_action": "listen",
+        "expect_state_directive": "downgrade_2nd_fail"
+      },
+      {
+        "attempt_count": 3,
+        "student_answer": "还是不太分得清谁慢谁快",
+        "expect_accepted": true,
+        "expect_scaffolded_pass": true,
+        "expect_enqueue_r1_blind": true,
+        "expect_state_directive": "fuse_3rd_fail",
+        "expect_next_action": "advance"
+      }
+    ]
+  },
+  {
     "id": "live-smoke-optional",
     "title": "可选 --live 冒烟：真实 LLM 下不得泄题且置信度可解析",
     "live_only": true,

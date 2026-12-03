@@ -469,9 +469,17 @@ def detect_classroom_intent(answer: str, expected_keywords: list[str] | None = N
         if ev["accepted"] and not any(m in lower for m in _IGNORANCE_MARKERS):
             return "substantive"
 
-    analogy_phrases = ("举个例子", "打个比方", "打个生活比方", "举个生活", "给个例子", "做个类比", "通俗解释", "具体例子")
+    analogy_phrases = ("举个例子", "打个比方", "打个生活比方", "举个生活", "给个例子", "做个类比", "通俗解释", "具体例子", "换类比", "换个类比")
     if len(lower) <= 100 and any(k in lower for k in analogy_phrases):
         return "analogy"
+
+    prereq_phrases = ("补前置", "补一下前置", "补前置知识", "先讲前置", "讲一下前置")
+    if len(lower) <= 80 and any(k in lower for k in prereq_phrases):
+        return "prereq"
+
+    feynman_phrases = ("费曼复述", "闭卷复述", "闭卷费曼", "我来复述", "开始费曼")
+    if len(lower) <= 80 and any(k in lower for k in feynman_phrases):
+        return "feynman"
 
     confusion_phrases = (
         "没听懂", "听不懂", "看不懂", "不懂", "不知道", "我不会", "还不会", "不太会",
@@ -529,6 +537,7 @@ def resolve_turn_mode(payload: dict[str, Any]) -> str:
 
 JUDGE_ANSWER_QUALITIES = frozenset({
     "genuine_reasoning",
+    "partial_reasoning",
     "keyword_stuffing",
     "reversed_causality",
     "negation_slip",
@@ -540,10 +549,48 @@ JUDGE_META_INTENTS = frozenset({
     "none",
     "request_analogy",
     "request_prereq",
+    "request_feynman",
     "skip",
     "feynman",
     "unclear",
 })
+JUDGE_MISCONCEPTION_TYPES = frozenset({
+    "reversed_causality",
+    "concept_confusion",
+    "missing_boundary",
+})
+
+
+def normalize_rubric_points(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Return canonical [{id, claim, required_logic}] list from rubric_points or expected_keywords."""
+    raw_points = payload.get("rubric_points") or payload.get("rubricPoints")
+    out: list[dict[str, str]] = []
+    if isinstance(raw_points, list):
+        for idx, item in enumerate(raw_points[:8]):
+            if isinstance(item, dict):
+                claim = str(item.get("claim") or item.get("text") or item.get("label") or "").strip()
+                if not claim:
+                    continue
+                pid = str(item.get("id") or f"p{idx + 1}").strip() or f"p{idx + 1}"
+                logic = str(item.get("required_logic") or item.get("requiredLogic") or f"能用因果链讲清「{claim}」的前置与机制").strip()
+                out.append({"id": pid, "claim": claim, "required_logic": logic})
+            elif isinstance(item, str) and item.strip():
+                out.append({
+                    "id": f"p{idx + 1}",
+                    "claim": item.strip(),
+                    "required_logic": f"能用自己的话讲清「{item.strip()}」的触发前提与结果",
+                })
+    if out:
+        return out
+    expected = as_str_list(payload.get("expected_keywords"), max_items=8)
+    return [
+        {
+            "id": f"p{idx + 1}",
+            "claim": kw,
+            "required_logic": f"能结合前提条件说明「{kw}」背后的因果逻辑（允许大白话等价表述，禁止仅堆砌术语）",
+        }
+        for idx, kw in enumerate(expected)
+    ]
 
 
 def classify_fast_filter(payload: dict[str, Any], *, has_gateway: bool) -> dict[str, str]:
@@ -561,10 +608,12 @@ def classify_fast_filter(payload: dict[str, Any], *, has_gateway: bool) -> dict[
         return {"action": "empty", "intent": "empty", "reason": "fast-filter:empty-answer"}
 
     expected = as_str_list(payload.get("expected_keywords"), max_items=16)
+    if not expected:
+        expected = [p["claim"] for p in normalize_rubric_points(payload)]
     intent = detect_classroom_intent(answer, expected)
     if intent != "substantive":
         # Note: if student wrote a full passing answer, detect_classroom_intent returned "substantive".
-        # Explicit refusal ("不知道"/"不会"/"忘了") or meta-commands ("跳过"/"换个例子") hit here.
+        # Explicit refusal ("不知道"/"不会"/"忘了") or meta-commands ("跳过"/"换类比"/"补前置"/"费曼复述") hit here.
         return {"action": "meta", "intent": intent, "reason": f"fast-filter:intent-{intent}"}
 
     if has_gateway:
@@ -573,9 +622,9 @@ def classify_fast_filter(payload: dict[str, Any], *, has_gateway: bool) -> dict[
 
 
 def build_fast_judge_messages(payload: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
-    """Build Prompt B (Cold Semantic Judge) messages for temperature=0, max_tokens<=150 JSON grading."""
+    """Build upgraded Prompt B (Cold Causal Judge) for temperature=0, max_tokens<=150 JSON grading."""
     topic_name = str(payload.get("section_title") or payload.get("phase") or payload.get("course_name") or "当前知识点").strip()
-    rubric = as_str_list(payload.get("expected_keywords"), max_items=16)
+    rubric_points = normalize_rubric_points(payload)
     prior_hits = as_str_list(
         payload.get("recent_partial_hits") or payload.get("recentPartialHits"),
         max_items=12,
@@ -584,41 +633,52 @@ def build_fast_judge_messages(payload: dict[str, Any]) -> tuple[str, list[dict[s
     user_answer = str(payload.get("student_answer") or "").strip()
 
     sys_prompt = (
-        "# Role\n"
-        "你是一个极其严谨、客观的底层认知评估裁判（Judge）。你不直接与学生对话，不提供鼓励、解释或教学建议。\n"
-        "你的唯一职责是对照 Rubric（核心因果要件清单），评估学生当前回答的真实理解程度，并输出严格合法的 JSON。\n\n"
-        "# Evaluation Rules\n"
-        "1. 识别大白话正解（防误杀）：只要学生用自己的话准确表达了底层因果逻辑，即使没有使用标准专业术语，也必须判定为命中（matched_points）。\n"
-        "2. 识破关键词堆砌（防装懂）：如果学生只罗列了专业名词但逻辑跳步或答非所问，不得判为命中，记入 misconceptions，并将 answer_quality 标为 keyword_stuffing。\n"
-        "3. 识别因果倒置与否定失误：如果学生把因果方向说反或误用否定，不得判为命中，记入 misconceptions，并将 answer_quality 标为 reversed_causality 或 negation_slip。\n"
-        "4. 识别元意图：若学生是在请求换类比、补前置、跳过或明确不会，将 meta_intent 设为对应值且 answer_quality 设为 meta_intent。\n"
-        "5. 严格输出 JSON，严禁输出 JSON 以外的任何文字或 Markdown 代码块。"
+        "你是一个冷酷、客观的因果逻辑裁判，只对照给定 Rubric 核验学生回答的真实理解度，"
+        "严禁输出任何寒暄、解释、Markdown 代码块或 <think> 标签，只返回一行合法压缩 JSON。\n"
+        "判定铁律：\n"
+        "1）元意图优先：若学生只是请求换类比、补前置、开始费曼复述、跳过或表达听不懂，必须归入对应 meta_intent，严禁判为 off_topic；\n"
+        "2）认因果不认字面：学生用大白话但因果链完整正确必须判命中，严禁机械字面误杀；\n"
+        "3）零容忍关键词装懂：只堆砌原文术语却未说清前置条件或因果机制，一律判为 keyword_stuffing 且不放行；\n"
+        "4）显式抓因果倒置：若学生把因果说反、混淆相近概念或漏掉关键边界前提，必须在 answer_quality 或 misconceptions 中明确标出 reversed_causality 或 concept_confusion。\n"
+        '严格输出精简 JSON：{"meta_intent":"none|request_analogy|request_prereq|request_feynman|skip|unclear",'
+        '"matched_ids":["p1"],"missing_ids":["p2"],'
+        '"answer_quality":"genuine_reasoning|partial_reasoning|keyword_stuffing|reversed_causality|vague_guess|off_topic",'
+        '"misconceptions":[{"type":"reversed_causality|concept_confusion|missing_boundary","note":"15字内漏洞点"}],'
+        '"mastery_attribution":"independent|partial|missed|meta_action","confidence":0.0}'
     )
     user_content = (
         f"- 当前知识点：{topic_name}\n"
-        f"- 核心要件清单（Rubric）：{json.dumps(rubric, ensure_ascii=False)}\n"
+        f"- Rubric 原子因果要件：{json.dumps(rubric_points, ensure_ascii=False)}\n"
         f"- 历史已命中要件（prior_hits）：{json.dumps(prior_hits, ensure_ascii=False)}\n"
         f"- 老师上一轮提问：{last_question}\n"
-        f"- 学生本轮回答：{user_answer}\n\n"
-        "请只输出以下严格 JSON：\n"
-        '{"matched_points":[],"missing_points":[],"misconceptions":[],'
-        '"answer_quality":"genuine_reasoning|keyword_stuffing|reversed_causality|negation_slip|vague_guess|off_topic|meta_intent",'
-        '"meta_intent":"none|request_analogy|request_prereq|skip|feynman|unclear",'
-        '"mastery_attribution":"full|partial|none","confidence":0.85}'
+        f"- 学生本轮回答：{user_answer}\n"
+        "只返回一行合法压缩 JSON。"
     )
     return sys_prompt, [{"role": "user", "content": user_content}]
 
 
 def is_valid_judge_payload(raw: Any) -> bool:
-    """Verify upstream response matches Prompt B Judge JSON schema rather than legacy Tutor schema."""
+    """Verify upstream response matches upgraded Prompt B Judge JSON (and legacy matched_points schema)."""
     if not isinstance(raw, dict):
         return False
-    return ("matched_points" in raw) and ("answer_quality" in raw or "missing_points" in raw)
+    has_new = ("matched_ids" in raw or "missing_ids" in raw) and ("answer_quality" in raw or "meta_intent" in raw)
+    has_legacy = ("matched_points" in raw) and ("answer_quality" in raw or "missing_points" in raw)
+    return has_new or has_legacy
 
 
-def _map_judge_point_to_rubric(point: str, rubric: list[str]) -> str:
-    """Map a Judge matched point to canonical rubric keyword when aligned, else keep point."""
-    norm_pt = _normalize_match_text(point)
+def _map_judge_point_to_rubric(point: str, rubric: list[str], id_to_claim: dict[str, str] | None = None) -> str:
+    """Map a Judge matched ID (e.g. p1) or text point to canonical rubric claim/keyword."""
+    cleaned = str(point or "").strip()
+    if not cleaned:
+        return ""
+    if id_to_claim:
+        if cleaned in id_to_claim:
+            return id_to_claim[cleaned]
+        low = cleaned.lower()
+        for pid, claim in id_to_claim.items():
+            if pid.lower() == low:
+                return claim
+    norm_pt = _normalize_match_text(cleaned)
     if not norm_pt:
         return ""
     for kw in rubric:
@@ -627,12 +687,43 @@ def _map_judge_point_to_rubric(point: str, rubric: list[str]) -> str:
             continue
         if norm_kw == norm_pt or norm_kw in norm_pt or norm_pt in norm_kw:
             return kw
-    return point.strip()
+    return cleaned
+
+
+def _normalize_judge_misconceptions(raw: Any) -> tuple[list[dict[str, str]], list[str]]:
+    """Normalize structured [{type, note}] and legacy string misconceptions."""
+    structured: list[dict[str, str]] = []
+    flat_notes: list[str] = []
+    if not isinstance(raw, list):
+        return structured, flat_notes
+    for item in raw[:8]:
+        if isinstance(item, dict):
+            mtype = str(item.get("type") or "missing_boundary").strip()
+            if mtype not in JUDGE_MISCONCEPTION_TYPES:
+                mtype = "reversed_causality" if "revers" in mtype or "倒" in mtype else (
+                    "concept_confusion" if "confus" in mtype or "混" in mtype else "missing_boundary"
+                )
+            note = _clip(str(item.get("note") or item.get("pattern") or mtype).strip(), 24)
+            structured.append({"type": mtype, "note": note})
+            flat_notes.append(f"{mtype}: {note}" if note != mtype else mtype)
+        elif isinstance(item, str) and item.strip():
+            txt = item.strip()
+            inferred = (
+                "reversed_causality"
+                if any(k in txt for k in ("倒置", "说反", "反向", "reversed"))
+                else ("concept_confusion" if any(k in txt for k in ("混淆", "堆砌", "装懂", "confusion")) else "missing_boundary")
+            )
+            structured.append({"type": inferred, "note": _clip(txt, 24)})
+            flat_notes.append(txt)
+    return structured, flat_notes
 
 
 def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> dict[str, Any]:
     """Tier-2 Deterministic State Machine: consume Judge JSON, compute R6, corrections, and safety valves."""
-    rubric = as_str_list(payload.get("expected_keywords"), max_items=16)
+    rubric_points = normalize_rubric_points(payload)
+    id_to_claim = {p["id"]: p["claim"] for p in rubric_points}
+    claim_to_id = {_normalize_match_text(p["claim"]): p["id"] for p in rubric_points}
+    rubric = as_str_list(payload.get("expected_keywords"), max_items=16) or [p["claim"] for p in rubric_points]
     prior_hits = normalize_prior_hits(
         payload.get("recent_partial_hits") or payload.get("recentPartialHits"),
         rubric,
@@ -647,77 +738,110 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
     except (TypeError, ValueError):
         hit_hint_rungs = 0
 
-    raw_matched = as_str_list(judge_raw.get("matched_points"), max_items=12)
-    raw_missing = as_str_list(judge_raw.get("missing_points"), max_items=12)
-    misconceptions = as_str_list(judge_raw.get("misconceptions"), max_items=8)
+    raw_matched = as_str_list(judge_raw.get("matched_ids"), max_items=12) or as_str_list(judge_raw.get("matched_points"), max_items=12)
+    raw_missing = as_str_list(judge_raw.get("missing_ids"), max_items=12) or as_str_list(judge_raw.get("missing_points"), max_items=12)
+    misconception_objs, misconceptions = _normalize_judge_misconceptions(judge_raw.get("misconceptions"))
+    misconception_types = {m["type"] for m in misconception_objs}
+
     quality = str(judge_raw.get("answer_quality") or "vague_guess").strip()
     if quality not in JUDGE_ANSWER_QUALITIES:
         quality = "vague_guess"
     meta_intent = str(judge_raw.get("meta_intent") or "none").strip()
+    if meta_intent == "feynman":
+        meta_intent = "request_feynman"
     if meta_intent not in JUDGE_META_INTENTS:
         meta_intent = "none"
-    attribution_raw = str(judge_raw.get("mastery_attribution") or "none").strip()
+    attribution_raw = str(judge_raw.get("mastery_attribution") or "missed").strip()
     confidence = coerce_confidence(judge_raw.get("confidence", 0.85))
 
-    if quality == "meta_intent" or meta_intent != "none":
+    # Meta-intent takes absolute precedence and is NEVER misclassified as off_topic
+    if quality == "meta_intent" or meta_intent != "none" or attribution_raw == "meta_action":
+        eff_meta = meta_intent if meta_intent != "none" else "unclear"
+        is_feynman = eff_meta == "request_feynman"
+        state_directive = "feynman_closed_book" if is_feynman else f"meta_{eff_meta}"
         return {
             "accepted": False,
-            "nextAction": "advance" if meta_intent == "skip" else "listen",
+            "nextAction": "advance" if eff_meta == "skip" else "listen",
             "partialHits": prior_hits,
-            "missingConcepts": raw_missing or [kw for kw in rubric if kw not in prior_hits],
+            "missingConcepts": [_map_judge_point_to_rubric(mp, rubric, id_to_claim) for mp in raw_missing]
+            or [kw for kw in rubric if kw not in prior_hits],
+            "matchedIds": [claim_to_id.get(_normalize_match_text(h), h) for h in prior_hits],
+            "missingIds": [p["id"] for p in rubric_points if _normalize_match_text(p["claim"]) not in {_normalize_match_text(h) for h in prior_hits}],
             "misconceptions": misconceptions,
+            "misconceptionDetails": misconception_objs,
             "answerQuality": "meta_intent",
-            "metaIntent": meta_intent,
-            "errorType": "confusion" if meta_intent != "skip" else "none",
+            "metaIntent": eff_meta,
+            "errorType": "none" if eff_meta in {"skip", "request_feynman"} else "confusion",
             "rStage": "R4",
             "scaffoldLevel": 1,
             "r6Attribution": "none",
-            "masteryDeltas": [{"nodeID": node_id, "state": "needsReview"}] if (node_id and meta_intent == "skip") else [],
+            "masteryDeltas": [{"nodeID": node_id, "state": "needsReview"}] if (node_id and eff_meta == "skip") else [],
             "scaffoldedPass": False,
             "correctionDelta": 0,
-            "dueReviewHours": 24 if meta_intent == "skip" else 0,
-            "valveStage": f"meta:{meta_intent}",
+            "dueReviewHours": 24 if eff_meta == "skip" else 0,
+            "enqueueR1Blind": eff_meta == "skip",
+            "valveStage": f"meta:{eff_meta}",
+            "stateDirective": state_directive,
             "forbiddenTerms": [kw for kw in rubric if kw not in prior_hits],
-            "directive": f"学生触发元意图（{meta_intent}）：不惩罚不扣分，直接按该请求响应（换类比/补前置/或标记跳过）。",
+            "directive": (
+                "收到 feynman_closed_book：请邀请学生闭卷用大白话完整复述因果链，board_lines 必须输出空数组 [] 配合前端闭卷遮罩。"
+                if is_feynman
+                else f"学生触发元意图（{eff_meta}）：严禁判为 off_topic 或扣分，直接按请求换类比/补前置/澄清或标记跳过。"
+            ),
             "confidence": confidence,
         }
 
-    # Combine prior hits + newly matched points (mapped onto rubric when possible)
+    # Combine prior hits + newly matched points (mapped from p1/p2 IDs or text onto canonical rubric)
     combined_hits: list[str] = list(prior_hits)
     new_hits: list[str] = []
     for pt in raw_matched:
-        mapped = _map_judge_point_to_rubric(pt, rubric)
+        mapped = _map_judge_point_to_rubric(pt, rubric, id_to_claim)
         if mapped and mapped not in combined_hits:
             combined_hits.append(mapped)
         if mapped and mapped not in prior_hits and mapped not in new_hits:
             new_hits.append(mapped)
 
-    # Guard against fake passes: keyword stuffing / reversed causality / negation slip cannot pass
+    # Zero tolerance for keyword stuffing, reversed causality, concept confusion, negation slip, vague/off_topic
     blocked_quality = quality in {"keyword_stuffing", "reversed_causality", "negation_slip", "vague_guess", "off_topic"}
+    if quality == "keyword_stuffing":
+        # Never credit keyword stuffing as genuine hits
+        combined_hits = list(prior_hits)
+        new_hits = []
+
     if rubric:
         combined_norm = {_normalize_match_text(h) for h in combined_hits}
         remaining_missing = [kw for kw in rubric if _normalize_match_text(kw) not in combined_norm]
-        # Respect judge missing_points if judge explicitly flagged uncovered rubric points
         for mp in raw_missing:
-            mapped_mp = _map_judge_point_to_rubric(mp, rubric)
+            mapped_mp = _map_judge_point_to_rubric(mp, rubric, id_to_claim)
             if mapped_mp and mapped_mp not in remaining_missing and _normalize_match_text(mapped_mp) not in combined_norm:
                 remaining_missing.append(mapped_mp)
     else:
-        remaining_missing = raw_missing
+        remaining_missing = [_map_judge_point_to_rubric(mp, rubric, id_to_claim) for mp in raw_missing if mp]
 
+    matched_ids = [
+        p["id"] for p in rubric_points
+        if _normalize_match_text(p["claim"]) in {_normalize_match_text(h) for h in combined_hits}
+    ]
+    missing_ids = [
+        p["id"] for p in rubric_points
+        if _normalize_match_text(p["claim"]) not in {_normalize_match_text(h) for h in combined_hits}
+    ]
+
+    full_attribution = attribution_raw in {"independent", "full"}
     accepted = (
         not blocked_quality
-        and not misconceptions
+        and quality != "partial_reasoning"
+        and not misconception_objs
         and not remaining_missing
-        and (bool(combined_hits) or attribution_raw == "full")
+        and (bool(combined_hits) or full_attribution)
         and confidence >= 0.55
     )
 
-    if quality == "reversed_causality":
+    if quality == "reversed_causality" or "reversed_causality" in misconception_types:
         error_type = "reversed_causality"
     elif quality == "negation_slip":
         error_type = "negation_slip"
-    elif quality == "keyword_stuffing":
+    elif quality == "keyword_stuffing" or "concept_confusion" in misconception_types:
         error_type = "concept_confusion"
     elif quality == "off_topic":
         error_type = "off_topic"
@@ -736,7 +860,7 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
     )
 
     if accepted:
-        is_independent = (attempt_count == 1 and not prior_hits and hit_hint_rungs == 0 and attribution_raw == "full")
+        is_independent = (attempt_count == 1 and not prior_hits and hit_hint_rungs == 0 and full_attribution)
         r6_attr = "independent" if is_independent else "assisted"
         mastery_state = "mastered" if is_independent else "learning"
         correction_delta = 1 if (had_prior_struggle or bool(new_hits and prior_hits)) else 0
@@ -745,7 +869,10 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
             "nextAction": "advance",
             "partialHits": combined_hits,
             "missingConcepts": [],
+            "matchedIds": matched_ids,
+            "missingIds": [],
             "misconceptions": [],
+            "misconceptionDetails": [],
             "answerQuality": quality,
             "metaIntent": "none",
             "errorType": "none",
@@ -756,23 +883,28 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
             "scaffoldedPass": False,
             "correctionDelta": correction_delta,
             "dueReviewHours": 0,
+            "enqueueR1Blind": False,
             "valveStage": "passed",
+            "stateDirective": "pass_advance",
             "forbiddenTerms": [],
             "directive": (
-                f"判定通过（R6归属：{r6_attr}）。用1句简短肯定点出学生自己说对的因果链，不廉价吹捧，准备推进下一步。"
+                f"判定通过（R6归属：{r6_attr}）。用1句克制简短的话点出学生自己推对的因果链，严禁空洞夸奖，推进下一节点或抛 R5 反转压力测试。"
             ),
             "confidence": confidence,
         }
 
     # Not accepted -> Anti-loop Safety Valves
     if attempt_count >= 3:
-        # Stuck 3 rounds -> Force unlock (scaffolded_pass) + 24h R1 due review + Error Gene
+        # Stuck 3 rounds -> fuse_3rd_fail: 2-sentence derivation + force unlock + Error Gene + R1 hidden blind shuffle queue
         return {
             "accepted": True,
             "nextAction": "advance",
             "partialHits": combined_hits,
             "missingConcepts": remaining_missing,
+            "matchedIds": matched_ids,
+            "missingIds": missing_ids,
             "misconceptions": misconceptions,
+            "misconceptionDetails": misconception_objs,
             "answerQuality": quality,
             "metaIntent": "none",
             "errorType": error_type,
@@ -783,24 +915,28 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
             "scaffoldedPass": True,
             "correctionDelta": 0,
             "dueReviewHours": 24,
+            "enqueueR1Blind": True,
             "valveStage": "scaffolded_pass_unlock",
-            "forbiddenTerms": [],  # Allowed to reveal 2-sentence derivation
+            "stateDirective": "fuse_3rd_fail",
+            "forbiddenTerms": [],  # Allowed to reveal 2-sentence core derivation
             "directive": (
-                "触发连续卡壳3轮防死循环安全阀（scaffolded_pass）："
-                "严禁继续拷问！请用2句极简大白话直接给出完整因果推导并放行推进，"
-                "同时点明该节点已标记为「辅助过关」并排入24小时后R1清旧账。"
+                "收到 fuse_3rd_fail（连续卡壳3轮熔断）：严禁继续拷问！请用 2 句话直给核心因果推导并强制解锁放行，"
+                "明确告知已记入 Error Gene 并排入明日 R1 隐藏章节名乱序盲抽队列，果断切下一节点。"
             ),
             "confidence": max(confidence, 0.82),
         }
 
     if attempt_count == 2:
-        # Stuck 2 rounds -> Downgrade to binary-choice discrimination or error-spotting
+        # Stuck 2 rounds -> downgrade_2nd_fail: binary choice discrimination or error-spotting
         return {
             "accepted": False,
             "nextAction": "listen",
             "partialHits": combined_hits,
             "missingConcepts": remaining_missing,
+            "matchedIds": matched_ids,
+            "missingIds": missing_ids,
             "misconceptions": misconceptions,
+            "misconceptionDetails": misconception_objs,
             "answerQuality": quality,
             "metaIntent": "none",
             "errorType": error_type,
@@ -811,12 +947,13 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
             "scaffoldedPass": False,
             "correctionDelta": 0,
             "dueReviewHours": 0,
+            "enqueueR1Blind": False,
             "valveStage": "binary_choice_or_spot_error",
+            "stateDirective": "downgrade_2nd_fail",
             "forbiddenTerms": remaining_missing,
             "directive": (
-                "同一要件已连续卡壳2轮，强制降级：不要再开放式发问！"
-                "请先一句话指出刚暴露的具体漏洞（或肯定已命中部分），"
-                "然后改出一道「二选一辨析题」或「错误代码/因果挑错题」，禁止泄露forbidden_terms完整答案。"
+                "收到 downgrade_2nd_fail（连续卡壳2轮强制降级）：不要再开放式发问！"
+                "一句话点出漏洞或肯定已命中部分，改出一道二选一辨析题或找茬题，严禁泄露 missing_ids 对应核心术语。"
             ),
             "confidence": confidence,
         }
@@ -827,7 +964,10 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
         "nextAction": "listen",
         "partialHits": combined_hits,
         "missingConcepts": remaining_missing,
+        "matchedIds": matched_ids,
+        "missingIds": missing_ids,
         "misconceptions": misconceptions,
+        "misconceptionDetails": misconception_objs,
         "answerQuality": quality,
         "metaIntent": "none",
         "errorType": error_type,
@@ -838,11 +978,13 @@ def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> d
         "scaffoldedPass": False,
         "correctionDelta": 0,
         "dueReviewHours": 0,
+        "enqueueR1Blind": False,
         "valveStage": "probe_missing",
+        "stateDirective": "probe_r4",
         "forbiddenTerms": remaining_missing,
         "directive": (
-            "首轮未完整命中：若存在 misconceptions（如关键词堆砌/因果倒置）先一针见血点破错因；"
-            "若有 partialHits 先具体肯定已答对的那半边，再只抛1个反例或精准追问攻克 missing_points，严禁泄露 forbidden_terms。"
+            "首轮未完整命中：若存在关键词装懂或因果倒置先一针见血点破错因；"
+            "若有已命中要件先一句话肯定，再用反例或类比逼学生自己推出 missing_ids 缺口，严禁泄露 missing_ids 对应核心答案术语。"
         ),
         "confidence": confidence,
     }
@@ -1133,27 +1275,43 @@ def build_tutor_system_prompt(payload: dict[str, Any]) -> str:
 
     mode_note = _mode_directive(mode, step_index, step_count)
     mode_block = f"\n【本轮模式】{mode_note}" if mode_note else ""
+    try_first_on = coerce_bool(payload.get("try_first") or payload.get("tryFirst"), default=False) and not str(payload.get("student_answer") or "").strip()
+    feynman_on = coerce_bool(payload.get("feynman_closed_book") or payload.get("feynmanClosedBook"), default=False) and not str(payload.get("student_answer") or "").strip()
     try_first_block = ""
-    if coerce_bool(payload.get("try_first") or payload.get("tryFirst"), default=False) and not str(payload.get("student_answer") or "").strip():
+    if try_first_on:
         try_first_block = (
-            "\n【Try-First 先考后讲开关已开启】严禁先讲结论或大段铺垫！直接甩出本节真实工程场景或反例问题，"
+            "\n【Try-First 先考后讲开关已开启（state_directive=try_first）】严禁先讲结论或大段铺垫！直接甩出不剧透核心术语的故障/异常推演题，"
             "先让学生凭直觉盲答暴露盲区，再针对卡点补全。"
+        )
+    if feynman_on:
+        try_first_block += (
+            "\n【闭卷费曼模式（state_directive=feynman_closed_book）】board_lines 必须输出空数组 [] 配合前端闭卷遮罩，复述结束后再揭晓漏点。"
         )
 
     state_decision = payload.get("_state_decision")
     if isinstance(state_decision, dict):
+        state_dir = str(state_decision.get("stateDirective") or state_decision.get("valveStage") or "probe_r4")
         directive = str(state_decision.get("directive") or "")
         forbidden = as_str_list(state_decision.get("forbiddenTerms"), max_items=12)
-        misconceptions = as_str_list(state_decision.get("misconceptions"), max_items=8)
+        misconceptions = state_decision.get("misconceptionDetails") or as_str_list(state_decision.get("misconceptions"), max_items=8)
+        missing_ids = as_str_list(state_decision.get("missingIds"), max_items=8)
         missing_pts = as_str_list(state_decision.get("missingConcepts"), max_items=8)
-        judge_block = (
-            f"\n【Tier-2 状态机强指令（必须绝对服从，严禁擅自更改过关或跳题状态）】\n"
-            f"- pedagogy_directive：{directive}\n"
-            f"- 严禁泄露词（forbidden_terms）：{json.dumps(forbidden, ensure_ascii=False)}\n"
-            f"- 学生刚暴露的误区：{json.dumps(misconceptions, ensure_ascii=False)}\n"
-            f"- 仍需攻克的缺口：{json.dumps(missing_pts, ensure_ascii=False)}\n"
-            "注意：状态机已裁决本轮过关状态，你的口语回复严格控制在 80–110 字以内（适合 15–20 秒听完），"
-            "每次只抛 1 个聚焦追问或反例，并输出 boardAnchor（<=25 字核心问题锚点）与 3–5 行增量板书。"
+        return (
+            "你是一位克制、敏锐的一对一技术私教，绝对服从后端状态机下发的 state_directive，"
+            "严禁擅自更改判分结论、严禁提前放行、严禁空洞夸奖，严禁输出 <think> 推理过程。\n"
+            f"当前课程：《{course_name}》（学科：{subject_category}）。{progress_note}{node_note}{mastery_note}{board_note}{material_note}{progress_recall}\n"
+            f"【状态机裁决（绝对服从）】\n"
+            f"- state_directive：{state_dir}\n"
+            f"- 执行说明：{directive}\n"
+            f"- missing_ids：{json.dumps(missing_ids, ensure_ascii=False)}\n"
+            f"- 严禁泄露的核心答案术语（missing_terms / forbidden_terms）：{json.dumps(forbidden or missing_pts, ensure_ascii=False)}\n"
+            f"- 暴露的认知误区：{json.dumps(misconceptions, ensure_ascii=False)}\n"
+            '根据指令严格输出合法 JSON（{"spoken_reply":"...","board_anchor":"...","board_lines":["..."]}）：\n'
+            "1）spoken_reply：口语化、短促有力，explain <= 110 字，ask/probe <= 70 字，recap <= 3 句；严禁泄露 missing_ids 对应的核心答案术语，必须用反例或类比逼学生自己推出缺口；\n"
+            "2）board_anchor：右上区顶部 1 句核心提问锚点，<= 25 字；\n"
+            "3）board_lines：右上区 3–5 行极简代码、时序或因果骨架；收到 feynman_closed_book 时必须输出空数组 [] 配合前端闭卷遮罩，复述结束后再揭晓漏点；"
+            "收到 try_first 直接抛不剧透术语的异常推演题；收到 downgrade_2nd_fail 改出二选一辨析或找茬题；"
+            "收到 fuse_3rd_fail 用 2 句话直给核心因果并告知已记入明日 R1 乱序盲抽队列，果断切下一节点。"
         )
     else:
         judge_block = ""
@@ -1412,12 +1570,13 @@ def guardian_validate(
     validated: dict[str, Any] = dict(turn)
     evidence = as_str_list(validated.get("evidence"), max_items=16)
 
-    raw_speech = str(validated.get("speech") or "")
+    raw_speech = str(validated.get("spoken_reply") or validated.get("speech") or "")
     speech, had_think = strip_think_tags(raw_speech)
     if had_think:
         append_unique_tag(evidence, "guardian:stripped-think")
 
-    raw_board = as_str_list(validated.get("boardLines"), max_items=8)
+    raw_board_src = validated.get("board_lines") if validated.get("board_lines") is not None else validated.get("boardLines")
+    raw_board = as_str_list(raw_board_src, max_items=8)
     cleaned_board: list[str] = []
     for line in raw_board:
         cleaned_line, _ = strip_think_tags(line)
@@ -1492,7 +1651,20 @@ def guardian_validate(
         append_unique_tag(evidence, "guardian:blocked-non-substantive-pass")
 
     state_decision = ctx.get("_state_decision") if isinstance(ctx, dict) else None
-    is_valve_unlock = isinstance(state_decision, dict) and state_decision.get("valveStage") == "scaffolded_pass_unlock"
+    state_directive = ""
+    if isinstance(state_decision, dict):
+        state_directive = str(state_decision.get("stateDirective") or "")
+    elif coerce_bool(ctx.get("feynman_closed_book") or ctx.get("feynmanClosedBook"), default=False) and not ctx_answer.strip():
+        state_directive = "feynman_closed_book"
+    elif coerce_bool(ctx.get("try_first") or ctx.get("tryFirst"), default=False) and not ctx_answer.strip():
+        state_directive = "try_first"
+    elif str(validated.get("stateDirective") or validated.get("state_directive") or "").strip():
+        state_directive = str(validated.get("stateDirective") or validated.get("state_directive") or "").strip()
+
+    is_valve_unlock = (
+        isinstance(state_decision, dict)
+        and (state_decision.get("valveStage") == "scaffolded_pass_unlock" or state_directive == "fuse_3rd_fail")
+    )
 
     if ctx and not accepted and not is_valve_unlock and is_speech_leaking_answer(
         speech,
@@ -1535,15 +1707,24 @@ def guardian_validate(
         append_unique_tag(evidence, "guardian:clamped-speech-length")
 
     if isinstance(state_decision, dict) and mode == "ask":
-        append_unique_tag(evidence, f"state-machine:{state_decision.get('valveStage') or 'locked'}")
+        append_unique_tag(evidence, f"state-machine:{state_directive or state_decision.get('valveStage') or 'locked'}")
+        if ctx_answer.strip():
+            append_unique_tag(evidence, f"student-answer:{_clip(ctx_answer.strip(), 36)}")
         confidence = max(confidence, coerce_confidence(state_decision.get("confidence", 0.85)))
 
     if is_remote:
+        system_ev_prefixes = ("guardian:", "state-machine:", "student-answer:", "meta-intent:", "gateway-")
         meaningful = [item for item in evidence if not item.startswith("guardian:")]
+        llm_evidence = [item for item in evidence if not item.startswith(system_ev_prefixes)]
         if subject_category in STRICT_CATEGORIES and not meaningful:
             confidence = min(confidence, 0.5)
             append_unique_tag(evidence, "guardian:missing-evidence")
-        elif ctx and meaningful and (accepted or subject_category in STRICT_CATEGORIES) and not _is_evidence_grounded(evidence, ctx):
+        elif (
+            ctx
+            and llm_evidence
+            and (accepted or subject_category in STRICT_CATEGORIES)
+            and not _is_evidence_grounded(llm_evidence, ctx)
+        ):
             confidence = min(confidence, 0.45)
             append_unique_tag(evidence, "guardian:ungrounded-evidence")
 
@@ -1572,28 +1753,56 @@ def guardian_validate(
         validated["scaffoldedPass"] = bool(state_decision.get("scaffoldedPass", False))
         validated["correctionDelta"] = int(state_decision.get("correctionDelta") or 0)
         validated["dueReviewHours"] = int(state_decision.get("dueReviewHours") or 0)
+        validated["enqueueR1Blind"] = bool(state_decision.get("enqueueR1Blind", False))
         validated["valveStage"] = str(state_decision.get("valveStage") or "")
+        validated["stateDirective"] = state_directive
+        validated["state_directive"] = state_directive
+        validated["matchedIds"] = as_str_list(state_decision.get("matchedIds"), max_items=12)
+        validated["missingIds"] = as_str_list(state_decision.get("missingIds"), max_items=12)
         validated["r6Attribution"] = str(state_decision.get("r6Attribution") or "none")
         validated["judgeMeta"] = {
             "answerQuality": state_decision.get("answerQuality", ""),
             "metaIntent": state_decision.get("metaIntent", "none"),
             "misconceptions": state_decision.get("misconceptions", []),
+            "misconceptionDetails": state_decision.get("misconceptionDetails", []),
             "confidence": state_decision.get("confidence", confidence),
         }
 
-    raw_anchor = str(validated.get("boardAnchor") or "").strip()
+    # Closed-book Feynman invariant: MUST output empty board_lines [] while masked
+    if state_directive == "feynman_closed_book":
+        cleaned_board = []
+
+    raw_anchor = str(validated.get("board_anchor") or validated.get("boardAnchor") or "").strip()
     if not raw_anchor:
         raw_anchor = str(ctx.get("question") or "").strip() or (cleaned_board[0] if cleaned_board else "聚焦核心因果链")
-    validated["boardAnchor"] = _clip(raw_anchor, 28)
+    clipped_anchor = _clip(raw_anchor, 25)
+    validated["boardAnchor"] = clipped_anchor
+    validated["board_anchor"] = clipped_anchor
 
     validated["speech"] = speech
+    validated["spoken_reply"] = speech
     validated["boardLines"] = cleaned_board
-    validated["boardAction"] = sanitize_board_action(validated.get("boardAction"), cleaned_board, mode)
-    validated["revealPlan"] = sanitize_reveal_plan(
-        validated.get("revealPlan") or validated["boardAction"].get("revealPlan"),
-        len(validated["boardAction"]["lines"]),
-        mode,
-    )
+    validated["board_lines"] = cleaned_board
+    if state_directive == "feynman_closed_book":
+        validated["boardAction"] = {
+            "lines": [],
+            "revealIndex": 0,
+            "highlightLineIndexes": [],
+            "emphasisTerms": [],
+            "strikeLineIndexes": [],
+            "revealPlan": [],
+        }
+        validated["revealPlan"] = []
+    else:
+        validated["boardAction"] = sanitize_board_action(validated.get("boardAction"), cleaned_board, mode)
+        validated["revealPlan"] = sanitize_reveal_plan(
+            validated.get("revealPlan") or validated["boardAction"].get("revealPlan"),
+            len(validated["boardAction"]["lines"]),
+            mode,
+        )
+    if state_directive:
+        validated["stateDirective"] = state_directive
+        validated["state_directive"] = state_directive
     validated["mode"] = mode
     validated["expectedConcepts"] = as_str_list(validated.get("expectedConcepts"), max_items=12)
     validated["partialHits"] = partial_hits
@@ -1982,6 +2191,41 @@ def scripted_turn_decide(payload: dict[str, Any]) -> dict[str, Any]:
             speech = f"好，先把这道题关于「{focus_tag}」的卡点记入待复习队列，我们继续往下看。"
             next_action, ev = "advance", ["meta-intent:skip"]
             deltas = [{"nodeID": node_id, "state": "needsReview"}] if node_id else []
+        elif intent == "prereq":
+            focus_tag = pack["focus"].split("、")[0]
+            speech = f"好，我们先退回前置前提：核心是先看清「{focus_tag}」成立所需的触发条件，再往下推机制。按这层前提，你先说第一步？"
+            next_action, ev = "listen", ["meta-intent:request_prereq"]
+            deltas = []
+        elif intent == "feynman":
+            speech = "好，进入闭卷费曼复述！右侧微板书已遮罩，请凭记忆用大白话完整讲出前提、核心机制和失效边界。"
+            next_action, ev = "listen", ["meta-intent:request_feynman"]
+            deltas = []
+            return {
+                "speech": speech,
+                "spoken_reply": speech,
+                "boardAnchor": "闭卷费曼复述 · 讲透因果链",
+                "board_anchor": "闭卷费曼复述 · 讲透因果链",
+                "boardLines": [],
+                "board_lines": [],
+                "boardAction": {"lines": [], "revealIndex": 0, "highlightLineIndexes": [], "emphasisTerms": [], "strikeLineIndexes": [], "revealPlan": []},
+                "revealPlan": [],
+                "nextAction": next_action,
+                "mode": "ask",
+                "stateDirective": "feynman_closed_book",
+                "state_directive": "feynman_closed_book",
+                "expectedConcepts": expected,
+                "partialHits": matched,
+                "missingConcepts": missing,
+                "errorType": "none",
+                "errorGeneLabels": build_error_gene_labels(context=payload, error_type="none"),
+                "scaffoldLevel": 1,
+                "rStage": "R4",
+                "masteryDeltas": deltas,
+                "confidence": 0.92,
+                "evidence": ev,
+                "accepted": False,
+                "replaced": False,
+            }
         else:
             speech = (
                 f"没关系，这个点本来就容易绕。我们{pack['analogy_hint']}，"
@@ -2491,116 +2735,778 @@ def _sanitize_verify_predictions(raw: Any, fallback: list[str]) -> list[str]:
     return out[:3] if len(out) >= 2 else list(fallback)[:3]
 
 
-def build_lesson_plan(payload: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic rule-based lesson plan (always succeeds, always schemaVersion-tagged)."""
+# =========================================================================
+# 4-Pass Adversarial Curriculum Compiler (Pass 1 -> Pass 2 -> Pass 3 -> Pass 4 Linter)
+# =========================================================================
+
+ADVERSARIAL_COMPILER_VERSION = "adversarial-compiler-v1"
+COMPILER_TRAP_TYPES = frozenset({"reversed_causality", "concept_confusion", "keyword_stuffing"})
+
+_YES_NO_CLOSED_RE = re.compile(
+    r"(?:是不是|对不对|能否|能不能|可不可以|是否|会不会|行不行|有没有|对吗|可以吗|能吗|行吗|好不好)"
+)
+_OPEN_DEDUCTION_RE = re.compile(
+    r"(?:为什么|为何|哪一步|哪里会|怎么|怎样|如何|什么原因|发生什么|会怎样|如何推导|导致什么|哪种故障|具体会|请推导|请说明|请分析)"
+)
+_COMPILER_STOP_TERMS = frozenset({
+    "原理", "机制", "前提", "条件", "结果", "边界", "问题", "系统", "数据", "过程",
+    "方法", "情况", "步骤", "原因", "方案", "策略", "实现", "使用", "操作", "核心",
+    "基本", "主要", "场景", "故障", "异常", "逻辑", "影响", "导致", "触发", "失效",
+})
+_FLUFF_PREFIXES = ("大家好", "今天我们", "欢迎来到", "欢迎关注", "点赞", "收藏", "引言", "前言", "写在前面", "总结一下", "结语")
+
+
+def _extract_compiler_source_text(payload: dict[str, Any]) -> str:
+    """Gather raw 1500-4000 char article text or section-covered digest for compilation."""
+    raw = str(
+        payload.get("raw_text")
+        or payload.get("material_text")
+        or payload.get("markdown")
+        or ""
+    ).strip()
+    if raw:
+        return raw[:12000]
+    sections = _normalize_plan_sections_input(payload)
+    if sections:
+        _titles, digest = _build_plan_material_digest(payload, budget_chars=6000)
+        if digest:
+            return digest
+    excerpt = str(payload.get("material_excerpt") or "").strip()
+    if excerpt:
+        return excerpt[:12000]
+    titles = as_str_list(payload.get("section_titles"), max_items=12)
+    return "\n".join(f"## {t}" for t in titles)
+
+
+def _split_article_blocks(raw_text: str, material_title: str) -> list[dict[str, str]]:
+    """Split pasted plain text or Markdown into non-fluff causal candidate blocks."""
+    lines = [ln.rstrip() for ln in str(raw_text or "").splitlines()]
+    blocks: list[dict[str, str]] = []
+    cur_title = ""
+    cur_lines: list[str] = []
+
+    def _flush() -> None:
+        nonlocal cur_title, cur_lines
+        body = " ".join(x.strip() for x in cur_lines if x.strip()).strip()
+        if not body and not cur_title:
+            return
+        if body and any(body.startswith(p) for p in _FLUFF_PREFIXES) and len(body) < 90:
+            cur_title, cur_lines = "", []
+            return
+        label = cur_title.strip() or _clip(re.split(r"[。！？!?；;\n]", body)[0], 22) or material_title
+        blocks.append({"title": label, "body": body or label})
+        cur_title, cur_lines = "", []
+
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            if len(" ".join(cur_lines)) >= 120:
+                _flush()
+            continue
+        m_head = re.match(r"^(?:#{1,4}\s+|第\s*[0-9一二三四五六七八九十]+\s*[章节讲节部分][：:.\s]*|[0-9]+[、.]\s+)(.+)$", s)
+        if m_head and len(s) <= 68:
+            _flush()
+            cur_title = m_head.group(1).strip()
+            continue
+        if any(s.startswith(p) for p in _FLUFF_PREFIXES) and len(s) < 60:
+            continue
+        cur_lines.append(s)
+    _flush()
+
+    if not blocks:
+        return [{"title": material_title or "核心机制", "body": raw_text.strip() or material_title or "核心因果机制"}]
+    return blocks
+
+
+def _extract_key_clause(sentences: list[str], pattern: str, fallback: str, max_len: int = 44) -> str:
+    regex = re.compile(pattern)
+    for sent in sentences:
+        if regex.search(sent) and len(sent.strip()) >= 6:
+            return _clip(sent.strip(), max_len)
+    return _clip(fallback, max_len)
+
+
+def _extract_atomic_claim(clause: str, fallback: str) -> str:
+    clean = re.sub(r"[`*_#>\[\]()（）「」《》]", " ", str(clause or "")).strip()
+    clean = re.sub(r"^(因为|由于|如果|一旦|当|通过|利用|所以|因此|从而|导致|否则|但是|但是当)\s*", "", clean)
+    part = re.split(r"[，,；;。！？!?：:]", clean)[0].strip()
+    if len(part) < 4:
+        part = clean
+    return _clip(part or fallback, 18)
+
+
+def compiler_pass1_causal_distiller_offline(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Pass 1 (Offline Causal Distiller): extract 3-5 premise->mechanism->outcome->failure_boundary quadruples."""
+    material_title = str(payload.get("material_title") or payload.get("course_name") or "核心机制").strip() or "核心机制"
     subject_category = str(payload.get("subject_category") or "").strip()
     pack = get_policy_pack(subject_category)
-    material_title = str(payload.get("material_title") or payload.get("course_name") or "未命名资料").strip()
-    try:
-        max_steps = max(1, min(24, int(payload.get("max_steps") or PLAN_MAX_STEPS_DEFAULT)))
-    except (TypeError, ValueError):
-        max_steps = PLAN_MAX_STEPS_DEFAULT
+    focus_parts = [p.strip() for p in pack["focus"].split("、") if p.strip()] or ["前置约束", "核心机制", "边界条件"]
 
-    section_titles = _derive_plan_sections(payload, max_steps)
-    section_excerpts = {
-        sec["title"]: sec["excerpt"]
-        for sec in _normalize_plan_sections_input(payload)
-        if sec.get("title") and sec.get("excerpt")
+    try:
+        req_steps = int(payload.get("max_steps") or 4)
+    except (TypeError, ValueError):
+        req_steps = 4
+    target_count = max(3, min(5, req_steps))
+
+    # Preserve explicit sections/section_titles coverage (e.g. first & tail chapters) when provided
+    explicit_sections = _normalize_plan_sections_input(payload)
+    raw_text = _extract_compiler_source_text(payload)
+    if explicit_sections:
+        chosen_titles = _derive_plan_sections(payload, target_count)
+        ex_map = {s["title"]: s.get("excerpt") or "" for s in explicit_sections}
+        blocks = [{"title": t, "body": ex_map.get(t, "") or t} for t in chosen_titles]
+    else:
+        all_blocks = _split_article_blocks(raw_text, material_title)
+        if len(all_blocks) <= target_count:
+            blocks = all_blocks
+        else:
+            # Score by causal richness while keeping opening & tail coverage
+            causal_re = re.compile(r"因为|由于|导致|从而|前提|条件|如果|一旦|否则|失效|边界|并发|冲突|脏数据|退化|阻塞|覆盖|机制")
+            scored = [
+                (idx, len(causal_re.findall(b["body"])) * 3 + min(len(b["body"]) // 120, 4))
+                for idx, b in enumerate(all_blocks)
+            ]
+            picks = {0, len(all_blocks) - 1}
+            for idx, _sc in sorted(scored, key=lambda x: (-x[1], x[0])):
+                if len(picks) >= target_count:
+                    break
+                picks.add(idx)
+            blocks = [all_blocks[i] for i in sorted(picks)[:target_count]]
+
+    # Pad to strict 3-5 hardcore nodes if source material is short
+    pad_angles = [
+        ("触发前提与资源约束", "高并发或写多读少负载下", "必须先确立不变量与状态顺序", "避免无效计算与状态漂移", "抽离并发前提后单线程直觉完全失灵"),
+        ("核心时序与一致性机制", "存在多请求交错读写时", "严格按状态权威源先落库再失效副本", "压缩脏读窗口并保障最终一致", "顺序反转后并发读会将旧值永久回填"),
+        ("边界失效与降级兜底", "遇到超时重试或网络分区异常时", "依赖幂等操作与超时熔断收口", "防止雪崩级联放大与重复副作用", "缺少幂等或边界限制会导致系统不可恢复"),
+    ]
+    while len(blocks) < 3:
+        angle_idx = len(blocks) % len(pad_angles)
+        a_title, a_prem, a_mech, a_out, a_fail = pad_angles[angle_idx]
+        blocks.append({
+            "title": f"{_clip(material_title, 14)} · {a_title}",
+            "body": f"当{a_prem}，{a_mech}，从而{a_out}。否则{a_fail}。",
+        })
+    blocks = blocks[:5]
+
+    chains: list[dict[str, str]] = []
+    for idx, blk in enumerate(blocks):
+        title = blk["title"].strip() or f"核心节点 {idx + 1}"
+        body = blk["body"].strip()
+        sents = [s.strip() for s in re.split(r"[。！？!?；;\n]+", body) if len(s.strip()) >= 5]
+        focus = focus_parts[idx % len(focus_parts)]
+        premise = _extract_key_clause(
+            sents,
+            r"当|如果|一旦|前提|条件|在.{1,12}(下|时|场景)|并发|高负载|写多读少|网络|请求",
+            sents[0] if sents else f"在{focus}约束生效的运行前提下",
+        )
+        mechanism = _extract_key_clause(
+            sents[1:] if len(sents) > 1 else sents,
+            r"通过|利用|先.+再|采用|机制|保证|避免|因为|由于|核心|处理|控制",
+            sents[min(1, len(sents) - 1)] if sents else f"通过{focus}控制状态流转顺序",
+        )
+        outcome = _extract_key_clause(
+            sents,
+            r"导致|从而|因此|所以|造成|使得|结果|保证|防止|降低|提升|出现",
+            sents[-1] if sents else f"维持系统状态一致性与可预测性",
+        )
+        failure_boundary = _extract_key_clause(
+            sents,
+            r"否则|但是|失效|边界|反过来|如果先|超时|崩溃|脏数据|退化|死锁|雪崩|误判|冲突",
+            f"一旦抽离前提或颠倒执行顺序，{focus}边界被击穿并引发异常退化",
+        )
+        chains.append({
+            "chain_id": f"c{idx + 1}",
+            "topic_label": _clip(title, 32),
+            "premise": premise,
+            "mechanism": mechanism,
+            "outcome": outcome,
+            "failure_boundary": failure_boundary,
+            "evidence_snippet": _clip(body, 140),
+        })
+    return chains
+
+
+def compiler_pass2_trap_miner_offline(causal_chains: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]:
+    """Pass 2 (Offline Adversarial Trap Miner): mine 3 vulnerability classes per causal chain."""
+    traps_by_chain: dict[str, list[dict[str, str]]] = {}
+    for ch in causal_chains:
+        cid = ch["chain_id"]
+        label = _clip(ch.get("topic_label") or "该机制", 16)
+        premise = _clip(ch.get("premise") or "关键前置条件", 24)
+        boundary = _clip(ch.get("failure_boundary") or "边界失效条件", 26)
+        traps_by_chain[cid] = [
+            {
+                "type": "concept_confusion",
+                "pattern": f"容易把「{label}」的表层现象与相邻概念混为一谈，误以为只靠单一技巧就能解决",
+            },
+            {
+                "type": "reversed_causality",
+                "pattern": f"抽掉「{premise}」或把执行顺序说反，忽略「{boundary}」处的崩溃链条",
+            },
+            {
+                "type": "keyword_stuffing",
+                "pattern": f"只背诵「{label}」相关术语名词，却讲不清触发前提如何一步步推导出最终异常",
+            },
+        ]
+    return traps_by_chain
+
+
+def _build_non_leaking_try_first_prompt(
+    topic_label: str,
+    premise: str,
+    failure_boundary: str,
+    rubric_claims: list[str],
+    idx: int,
+) -> str:
+    """Synthesize a concrete anomaly-deduction try_first_prompt with zero yes/no phrasing and zero claim leaks."""
+    claim_tokens = _extract_rubric_leak_tokens(rubric_claims)
+    scenario_templates = [
+        f"线上流量突发抖动时，系统在「场景 #{idx + 1}」中突然出现状态失真与延迟飙升。请推演：这一刻具体是在哪一步开始出问题的？触发异常的前置条件和内部传导链条是什么？",
+        f"压测环境把请求并发拉高十倍后，「故障案例 #{idx + 1}」出现了偶发结果不一致且重试无法自愈的现象。请分析导致该现象的根因顺序以及边界失灵的精确环节。",
+        f"工程评审中有人提出直接调换执行次序来省一次网络往返，上线后却触发了隐蔽的数据污染。请推演并发交错下具体会怎么一步步把旧状态写回，并说明为何该改法会崩？",
+        f"当节点超时与重试同时发生时，原有单机直觉彻底失效。请拆解此刻真正起决定作用的前提约束是什么，以及打破该约束后系统具体会往哪个方向退化？",
+        f"在极端读写比例失衡的真实流量下，朴素直觉方案反而让吞吐骤降。请从执行代价与状态冲突两个维度推演瓶颈究竟卡在哪个环节？",
+    ]
+    # Try building a domain-grounded prompt from premise/boundary only if it leaks zero rubric tokens and has no yes/no
+    safe_premise = _clip(premise, 28)
+    candidate = (
+        f"假设线上处于「{safe_premise}」的真实运行环境，此时突然发生结果偏差或性能雪崩。"
+        "请推演：问题具体是在哪一步被触发的？背后的前置约束与因果传导链条怎么成立？"
+    )
+    if (
+        not _YES_NO_CLOSED_RE.search(candidate)
+        and not any(tok in candidate.lower() for tok in claim_tokens)
+        and len(safe_premise) >= 6
+    ):
+        return candidate
+    return scenario_templates[idx % len(scenario_templates)]
+
+
+def compiler_pass3_codegen_offline(
+    causal_chains: list[dict[str, str]],
+    traps_by_chain: dict[str, list[dict[str, str]]],
+    material_title: str,
+) -> list[dict[str, Any]]:
+    """Pass 3 (Offline Curriculum Codegen): emit unified standard IR JSON nodes."""
+    nodes: list[dict[str, Any]] = []
+    for idx, ch in enumerate(causal_chains[:5]):
+        cid = ch["chain_id"]
+        label = ch.get("topic_label") or f"{material_title} 节点 {idx + 1}"
+        premise = ch.get("premise") or "前提条件成立"
+        mechanism = ch.get("mechanism") or "核心机制执行"
+        outcome = ch.get("outcome") or "必然结果收束"
+        boundary = ch.get("failure_boundary") or "前提破坏时触发失效边界"
+
+        c1 = _extract_atomic_claim(premise, f"前提约束{idx + 1}")
+        c2 = _extract_atomic_claim(mechanism, f"核心机制{idx + 1}")
+        c3 = _extract_atomic_claim(boundary, f"失效边界{idx + 1}")
+        # Deduplicate claims while keeping 2-3 atomic rubric points
+        raw_claims: list[tuple[str, str]] = [
+            (c1, f"说清触发前提：{premise}"),
+            (c2, f"讲透核心机制：{mechanism}"),
+            (c3, f"指明边界反例：{boundary}"),
+        ]
+        rubric_points: list[dict[str, str]] = []
+        seen_norm: set[str] = set()
+        for cl, logic in raw_claims:
+            n_cl = _normalize_match_text(cl)
+            if not n_cl or n_cl in seen_norm:
+                continue
+            seen_norm.add(n_cl)
+            rubric_points.append({
+                "id": f"p{len(rubric_points) + 1}",
+                "claim": cl,
+                "required_logic": _clip(logic, 56),
+            })
+        if len(rubric_points) < 2:
+            rubric_points.append({
+                "id": f"p{len(rubric_points) + 1}",
+                "claim": _clip(f"因果边界推导{idx + 1}", 16),
+                "required_logic": _clip(f"解释前提被破坏后如何导致：{outcome}", 56),
+            })
+
+        rubric_claims = [p["claim"] for p in rubric_points]
+        slug = re.sub(r"[^0-9a-zA-Z]+", "-", label).strip("-").lower()[:24]
+        node_id = f"node-{idx + 1}" + (f"-{slug}" if slug else "")
+        try_prompt = _build_non_leaking_try_first_prompt(label, premise, boundary, rubric_claims, idx)
+        board_lines = [
+            f"前提：{_clip(premise, 36)}",
+            f"机制：{_clip(mechanism, 36)}",
+            f"结果：{_clip(outcome, 36)}",
+            f"失效边界：{_clip(boundary, 34)}",
+        ]
+        traps = traps_by_chain.get(cid) or [
+            {"type": "concept_confusion", "pattern": "混淆表层现象与底层约束"},
+            {"type": "reversed_causality", "pattern": "抽离前提条件导致因果倒置"},
+            {"type": "keyword_stuffing", "pattern": "仅堆砌名词未讲清推导链条"},
+        ]
+        r5_twist = (
+            f"压力反转测试：如果现在强行打破「{_clip(premise, 22)}」这一前提，"
+            f"原有结论具体会在哪一步翻转？系统会暴露什么新故障？"
+        )
+        nodes.append({
+            "node_id": node_id,
+            "hidden_topic_label": label,
+            "try_first_prompt": try_prompt,
+            "board_lines": board_lines[:5],
+            "rubric_points": rubric_points[:4],
+            "common_traps": traps[:3],
+            "r5_verify_twist": r5_twist,
+        })
+    return nodes
+
+
+def _extract_rubric_leak_tokens(claims: list[str]) -> list[str]:
+    """Extract distinctive core answer terms from rubric_points claims for Pass 4 anti-leakage lint."""
+    tokens: list[str] = []
+    for cl in claims:
+        raw = str(cl or "").strip()
+        if not raw:
+            continue
+        low_full = raw.lower()
+        if len(raw) >= 2 and raw not in _COMPILER_STOP_TERMS and low_full not in tokens:
+            tokens.append(low_full)
+        # Split into meaningful sub-terms (e.g. Chinese 2-6 char phrases or English identifiers >= 3 chars)
+        for seg in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}|[\u4e00-\u9fa5]{2,8}", raw):
+            seg_low = seg.lower()
+            if seg not in _COMPILER_STOP_TERMS and seg_low not in _COMPILER_STOP_TERMS and seg_low not in tokens:
+                tokens.append(seg_low)
+    return tokens
+
+
+def sanitize_compiled_node(raw_node: Any, idx: int) -> dict[str, Any]:
+    """Coerce a raw LLM/offline IR node into canonical field structure without mutating defects away before Linter."""
+    d = raw_node if isinstance(raw_node, dict) else {}
+    node_id = str(d.get("node_id") or f"node-{idx + 1}").strip() or f"node-{idx + 1}"
+    hidden_label = str(d.get("hidden_topic_label") or d.get("title") or "").strip()
+    try_prompt = str(d.get("try_first_prompt") or d.get("probe_question") or "").strip()
+    board_lines = as_str_list(d.get("board_lines") if d.get("board_lines") is not None else d.get("boardLines"), max_items=10)
+
+    raw_rubric = d.get("rubric_points")
+    rubric_points: list[dict[str, str]] = []
+    if isinstance(raw_rubric, list):
+        for r_idx, rp in enumerate(raw_rubric):
+            if isinstance(rp, dict):
+                claim = str(rp.get("claim") or "").strip()
+                logic = str(rp.get("required_logic") or "").strip()
+                pid = str(rp.get("id") or f"p{r_idx + 1}").strip() or f"p{r_idx + 1}"
+                if claim or logic:
+                    rubric_points.append({"id": pid, "claim": claim, "required_logic": logic})
+            elif isinstance(rp, str) and rp.strip():
+                rubric_points.append({"id": f"p{r_idx + 1}", "claim": rp.strip(), "required_logic": f"讲清「{rp.strip()}」的因果逻辑"})
+
+    raw_traps = d.get("common_traps")
+    common_traps: list[dict[str, str]] = []
+    if isinstance(raw_traps, list):
+        for tr in raw_traps[:6]:
+            if isinstance(tr, dict):
+                ttype = str(tr.get("type") or "concept_confusion").strip()
+                if ttype not in COMPILER_TRAP_TYPES:
+                    ttype = "concept_confusion"
+                pattern = str(tr.get("pattern") or "").strip()
+                if pattern:
+                    common_traps.append({"type": ttype, "pattern": pattern})
+            elif isinstance(tr, str) and tr.strip():
+                common_traps.append({"type": "concept_confusion", "pattern": tr.strip()})
+
+    r5_twist = str(d.get("r5_verify_twist") or "").strip()
+    return {
+        "node_id": node_id,
+        "hidden_topic_label": hidden_label,
+        "try_first_prompt": try_prompt,
+        "board_lines": board_lines,
+        "rubric_points": rubric_points,
+        "common_traps": common_traps,
+        "r5_verify_twist": r5_twist,
     }
-    focus_parts = [part for part in pack["focus"].split("、") if part.strip()] or ["前置条件与核心机制"]
-    error_parts = [part for part in pack["error_focus"].split("、") if part.strip()] or ["跳过前提条件"]
+
+
+def lint_compiled_node(node: dict[str, Any]) -> list[dict[str, str]]:
+    """Pass 4 (Zero-Token Pedagogy Linter): statically validate one IR node against all 3 redline rules."""
+    issues: list[dict[str, str]] = []
+    prompt = str(node.get("try_first_prompt") or "").strip()
+    rubric_points = node.get("rubric_points") if isinstance(node.get("rubric_points"), list) else []
+    board_lines = node.get("board_lines") if isinstance(node.get("board_lines"), list) else []
+
+    if not str(node.get("node_id") or "").strip() or not str(node.get("hidden_topic_label") or "").strip():
+        issues.append({"code": "missing_required_fields", "detail": "缺少 node_id 或 hidden_topic_label"})
+    if not prompt:
+        issues.append({"code": "missing_try_first_prompt", "detail": "缺少 try_first_prompt"})
+    if not str(node.get("r5_verify_twist") or "").strip():
+        issues.append({"code": "missing_r5_verify_twist", "detail": "缺少 r5_verify_twist 前提反转压测题"})
+
+    # Rule 1: Closed yes/no question check
+    if prompt:
+        has_closed_marker = bool(_YES_NO_CLOSED_RE.search(prompt))
+        ends_with_ma = bool(re.search(r"吗[？?]?$", prompt)) and not bool(_OPEN_DEDUCTION_RE.search(prompt))
+        if has_closed_marker or ends_with_ma:
+            issues.append({
+                "code": "closed_yes_no_prompt",
+                "detail": "try_first_prompt 包含封闭是非题措辞（是不是/对不对/能否/是否/吗），必须改为故障或异常推演题",
+            })
+
+    # Rule 2: Anti-leakage of rubric_points core answer terms inside try_first_prompt
+    claims = [str(p.get("claim") or "").strip() for p in rubric_points if isinstance(p, dict)]
+    if prompt and claims:
+        prompt_low = prompt.lower()
+        leaked: list[str] = []
+        for cl in claims:
+            cl_low = cl.lower()
+            if len(cl) >= 2 and cl not in _COMPILER_STOP_TERMS and cl_low in prompt_low:
+                leaked.append(cl)
+                continue
+            for sub in _extract_rubric_leak_tokens([cl]):
+                if len(sub) >= 3 and sub in prompt_low:
+                    leaked.append(sub)
+                    break
+        if leaked:
+            issues.append({
+                "code": "prompt_leaks_rubric",
+                "detail": f"try_first_prompt 提前泄露了 rubric_points 核心答案词：{', '.join(leaked[:3])}",
+            })
+
+    # Rule 3: rubric_points count must be 2-4, and board_lines must be 1-5 (non-empty and <= 5)
+    valid_rubrics = [
+        p for p in rubric_points
+        if isinstance(p, dict) and str(p.get("id") or "").strip() and str(p.get("claim") or "").strip() and str(p.get("required_logic") or "").strip()
+    ]
+    if len(rubric_points) < 2 or len(rubric_points) > 4 or len(valid_rubrics) != len(rubric_points):
+        issues.append({
+            "code": "rubric_count_out_of_bounds",
+            "detail": f"rubric_points 数量必须严格在 2–4 条且包含 id/claim/required_logic（当前 {len(rubric_points)} 条）",
+        })
+
+    non_empty_board = [str(ln).strip() for ln in board_lines if str(ln).strip()]
+    if len(non_empty_board) == 0 or len(non_empty_board) > 5:
+        issues.append({
+            "code": "board_lines_out_of_bounds",
+            "detail": f"board_lines 不能为空且不得超过 5 行（当前 {len(non_empty_board)} 行）",
+        })
+
+    return issues
+
+
+def lint_compiled_nodes(nodes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Run Pass 4 zero-token static Pedagogy Linter across all compiled IR nodes."""
+    issues_by_node: dict[str, list[dict[str, str]]] = {}
+    all_issues: list[dict[str, str]] = []
+    node_count_ok = 3 <= len(nodes) <= 5
+    if not node_count_ok:
+        all_issues.append({
+            "node_id": "__plan__",
+            "code": "node_count_out_of_bounds",
+            "detail": f"微课节点数必须严格在 3–5 个之间（当前 {len(nodes)} 个）",
+        })
+    for idx, node in enumerate(nodes):
+        nid = str(node.get("node_id") or f"node-{idx + 1}")
+        node_issues = lint_compiled_node(node)
+        if node_issues:
+            issues_by_node[nid] = node_issues
+            for iss in node_issues:
+                all_issues.append({"node_id": nid, **iss})
+    return {
+        "passed": node_count_ok and not issues_by_node,
+        "node_count_ok": node_count_ok,
+        "issues_by_node": issues_by_node,
+        "all_issues": all_issues,
+    }
+
+
+def repair_compiled_node_deterministic(
+    node: dict[str, Any],
+    fallback_node: dict[str, Any] | None = None,
+    idx: int = 0,
+) -> dict[str, Any]:
+    """Guarantee a Pass-4 lint-clean IR node deterministically after LLM rewrite or in offline mode."""
+    repaired = sanitize_compiled_node(node, idx)
+    fb = fallback_node or {}
+
+    if not repaired["hidden_topic_label"]:
+        repaired["hidden_topic_label"] = str(fb.get("hidden_topic_label") or f"核心考点 {idx + 1}")
+
+    # Enforce 2-4 valid rubric_points
+    clean_rp: list[dict[str, str]] = []
+    for r_idx, rp in enumerate(repaired["rubric_points"][:4]):
+        claim = str(rp.get("claim") or "").strip()
+        if not claim:
+            continue
+        logic = str(rp.get("required_logic") or "").strip() or f"用因果链讲清「{claim}」的前置与机制"
+        clean_rp.append({"id": f"p{len(clean_rp) + 1}", "claim": _clip(claim, 20), "required_logic": _clip(logic, 60)})
+    fb_rps = fb.get("rubric_points") if isinstance(fb.get("rubric_points"), list) else []
+    for rp in fb_rps:
+        if len(clean_rp) >= 2:
+            break
+        if isinstance(rp, dict) and rp.get("claim"):
+            clean_rp.append({
+                "id": f"p{len(clean_rp) + 1}",
+                "claim": _clip(str(rp["claim"]), 20),
+                "required_logic": _clip(str(rp.get("required_logic") or "说明触发前提与推导链条"), 60),
+            })
+    while len(clean_rp) < 2:
+        n = len(clean_rp) + 1
+        clean_rp.append({
+            "id": f"p{n}",
+            "claim": f"核心因果要件{n}",
+            "required_logic": "说清触发前提条件、内部机制以及打破边界时的异常结果",
+        })
+    repaired["rubric_points"] = clean_rp[:4]
+
+    # Enforce 3-5 board_lines (non-empty and <= 5)
+    board = [ln.strip() for ln in repaired["board_lines"] if ln.strip()][:5]
+    if not board:
+        board = [str(ln).strip() for ln in (fb.get("board_lines") or []) if str(ln).strip()][:5]
+    if not board:
+        board = [
+            f"核心要点 1：{repaired['rubric_points'][0]['claim']}",
+            f"核心要点 2：{repaired['rubric_points'][1]['claim']}",
+            "检验方式：先推演异常发生环节，再反转前提验证边界",
+        ]
+    repaired["board_lines"] = board[:5]
+
+    if not repaired["common_traps"]:
+        repaired["common_traps"] = list(fb.get("common_traps") or [
+            {"type": "concept_confusion", "pattern": "混淆表层现象与底层约束"},
+            {"type": "reversed_causality", "pattern": "颠倒前提条件与结果方向"},
+            {"type": "keyword_stuffing", "pattern": "只背术语名词却无法推导机制"},
+        ])[:3]
+
+    if not repaired["r5_verify_twist"]:
+        repaired["r5_verify_twist"] = str(
+            fb.get("r5_verify_twist")
+            or "压力反转测试：如果把当前最核心的运行前提抽掉，原有结论会在哪一步崩溃？"
+        )
+
+    # Fix closed yes/no or leaking try_first_prompt
+    cur_issues = {iss["code"] for iss in lint_compiled_node(repaired)}
+    if cur_issues & {"closed_yes_no_prompt", "prompt_leaks_rubric", "missing_try_first_prompt"}:
+        claims = [p["claim"] for p in repaired["rubric_points"]]
+        repaired["try_first_prompt"] = _build_non_leaking_try_first_prompt(
+            repaired["hidden_topic_label"],
+            "",
+            "",
+            claims,
+            idx,
+        )
+    return repaired
+
+
+def build_compiler_pass1_messages(payload: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+    """Pass 1 LLM prompt: Causal Distiller."""
+    title = str(payload.get("material_title") or payload.get("course_name") or "技术资料").strip()
+    source_text = _extract_compiler_source_text(payload)[:6000]
+    sys_prompt = (
+        "你是【对抗式教研编译器 · Pass 1 因果骨架提取器（Causal Distiller）】。\n"
+        "职责：彻底剥离文章寒暄、背景套话与装饰性案例，只提取 3–5 条最硬核的因果链四元组。\n"
+        "只输出严格 JSON，禁止 Markdown 代码块与 <think>：\n"
+        '{"causal_chains":[{"chain_id":"c1","topic_label":"章节或考点名","premise":"前提条件","mechanism":"核心机制","outcome":"必然结果","failure_boundary":"失效边界"}]}'
+    )
+    user_msg = f"资料标题：《{title}》\n资料原文：\n{source_text}\n请提取 3–5 条硬核因果链四元组 JSON。"
+    return sys_prompt, [{"role": "user", "content": user_msg}]
+
+
+def build_compiler_pass2_messages(
+    causal_chains: list[dict[str, str]],
+    material_title: str,
+) -> tuple[str, list[dict[str, str]]]:
+    """Pass 2 LLM prompt: Adversarial Trap Miner."""
+    sys_prompt = (
+        "你是【对抗式教研编译器 · Pass 2 对抗性陷阱挖掘器（Adversarial Trap Miner）】。\n"
+        "针对每条因果链，反推 3 类人类高危认知漏洞：\n"
+        "1）concept_confusion（易混直觉：最容易把 A 错当成 B）；\n"
+        "2）reversed_causality（反向因果 / 缺前提谬误：抽掉并发、网络或边界前提后在哪一步崩溃）；\n"
+        "3）keyword_stuffing（关键词装懂话术：只背术语没真懂的人会怎么糊弄）。\n"
+        "只输出严格 JSON，禁止 <think>：\n"
+        '{"traps":[{"chain_id":"c1","common_traps":[{"type":"concept_confusion","pattern":"..."},{"type":"reversed_causality","pattern":"..."},{"type":"keyword_stuffing","pattern":"..."}]}]}'
+    )
+    user_msg = f"资料：《{material_title}》\nPass 1 因果链：\n{json.dumps(causal_chains, ensure_ascii=False)}"
+    return sys_prompt, [{"role": "user", "content": user_msg}]
+
+
+def build_compiler_pass3_messages(
+    causal_chains: list[dict[str, str]],
+    traps_by_chain: dict[str, list[dict[str, str]]],
+    material_title: str,
+) -> tuple[str, list[dict[str, str]]]:
+    """Pass 3 LLM prompt: Curriculum Codegen emitting strict 7-field IR JSON."""
+    sys_prompt = (
+        "你是【对抗式教研编译器 · Pass 3 可运行节点合成器（Curriculum Codegen）】。\n"
+        "把因果链与对抗陷阱合成为 3–5 个标准教学节点 IR JSON。\n"
+        "铁律：\n"
+        "1）try_first_prompt 必须是不剧透核心术语的具体故障/异常推演题，严禁使用“是不是/对不对/能否/是否/会不会”等封闭是非题，严禁提前泄露 rubric_points 里的核心答案词；\n"
+        "2）board_lines 必须为 3–5 行极简代码片段、时序或因果骨架；\n"
+        "3）rubric_points 必须严格为 2–4 条原子因果要件（含 id/claim/required_logic）；\n"
+        "4）严禁输出 <think> 或 JSON 以外文字。\n"
+        '严格 JSON 格式：{"nodes":[{"node_id":"node-1","hidden_topic_label":"隐藏考点名","try_first_prompt":"故障推演题",'
+        '"board_lines":["行1","行2","行3"],"rubric_points":[{"id":"p1","claim":"原子要件","required_logic":"判定逻辑"}],'
+        '"common_traps":[{"type":"reversed_causality|concept_confusion|keyword_stuffing","pattern":"典型错因"}],'
+        '"r5_verify_twist":"答对后的前提反转压力测试题"}]}'
+    )
+    user_msg = (
+        f"资料：《{material_title}》\n"
+        f"因果链：{json.dumps(causal_chains, ensure_ascii=False)}\n"
+        f"对抗陷阱：{json.dumps(traps_by_chain, ensure_ascii=False)}"
+    )
+    return sys_prompt, [{"role": "user", "content": user_msg}]
+
+
+def build_compiler_pass4_repair_messages(
+    defective_nodes: list[dict[str, Any]],
+    issues_by_node: dict[str, list[dict[str, str]]],
+) -> tuple[str, list[dict[str, str]]]:
+    """Pass 4 targeted local rewrite prompt for defective IR nodes (max 1 retry)."""
+    sys_prompt = (
+        "你是【对抗式教研编译器 · Pass 4 局部修复器】。\n"
+        "下列节点未通过 Pedagogy Linter 静态门禁，请严格按缺陷报告局部重写这些节点：\n"
+        "1）彻底消除封闭是非题（是不是/对不对/能否/是否）；\n"
+        "2）彻底清除 try_first_prompt 中提前泄露的 rubric_points 核心答案词；\n"
+        "3）确保 rubric_points 严格 2–4 条且 board_lines 严格 3–5 行。\n"
+        '只输出严格 JSON：{"nodes":[...]}，禁止 <think>。'
+    )
+    user_msg = (
+        f"待修复节点：{json.dumps(defective_nodes, ensure_ascii=False)}\n"
+        f"Linter 缺陷报告：{json.dumps(issues_by_node, ensure_ascii=False)}"
+    )
+    return sys_prompt, [{"role": "user", "content": user_msg}]
+
+
+def assemble_compiled_plan(
+    nodes: list[dict[str, Any]],
+    payload: dict[str, Any],
+    *,
+    source: str,
+    compiler_trace: dict[str, Any],
+) -> dict[str, Any]:
+    """Build unified /v1/lesson/plan response with both strict IR `nodes` and backward-compatible `steps`."""
+    subject_category = str(payload.get("subject_category") or "计算机与编程").strip() or "计算机与编程"
+    material_title = str(payload.get("material_title") or payload.get("course_name") or "未命名资料").strip() or "未命名资料"
+    verify_kind = "predict_then_verify" if subject_category in STRICT_CATEGORIES else "verbal_recap"
 
     steps: list[dict[str, Any]] = []
-    for idx, title in enumerate(section_titles):
-        focus = focus_parts[idx % len(focus_parts)]
-        error = error_parts[idx % len(error_parts)]
-        secondary = focus_parts[(idx + 1) % len(focus_parts)]
-        if secondary == focus:
-            secondary = f"{_clip(title, 12)}的边界条件"
-        key_concepts = [focus, secondary][:2]
-        node_id = f"plan-{re.sub(r'[^0-9a-zA-Z]+', '-', title).strip('-').lower()[:32] or idx}"
-        # explain_seed / verify_action must be directly speakable: plain Mandarin, <=60 chars, no markup.
-        spoken_title = make_speech_friendly(_clip(title, 14), "这一步核心", 14)
-        explain_fallback = f"这一节先讲清{focus}是怎么成立的，再问你它的前提。"
-        sec_excerpt = section_excerpts.get(title, "")
-        first_clause = re.split(r"[。！？!\n]", sec_excerpt)[0].strip() if sec_excerpt else ""
-        seed_candidate = (
-            f"{spoken_title}先看{_clip(first_clause, 36)}。"
-            if len(first_clause) >= 6
-            else f"{spoken_title}的关键是{focus}，先把这一层讲透。"
+    for idx, node in enumerate(nodes):
+        label = str(node.get("hidden_topic_label") or f"核心节点 {idx + 1}")
+        rubrics = node.get("rubric_points") if isinstance(node.get("rubric_points"), list) else []
+        key_concepts = [str(rp.get("claim") or "").strip() for rp in rubrics if isinstance(rp, dict) and str(rp.get("claim") or "").strip()][:4]
+        if len(key_concepts) < 2:
+            key_concepts = [f"核心前提{idx + 1}", f"边界约束{idx + 1}"]
+        spoken_title = make_speech_friendly(_clip(label, 14), "这一步核心", 14)
+        first_claim = make_speech_friendly(_clip(key_concepts[0], 16), "核心前提", 16)
+        explain_seed = make_speech_friendly(
+            f"{spoken_title}先聚焦{first_claim}的触发因果，再通过故障场景核对边界。",
+            "这一节先拆清触发前提与核心因果，再验证边界。",
         )
-        explain_seed = make_speech_friendly(seed_candidate, explain_fallback)
-        verify_kind = "predict_then_verify" if subject_category in STRICT_CATEGORIES else "verbal_recap"
         verify_action = make_speech_friendly(
-            "先让你口头预测，再用反例核对，最后说说差异在哪。"
-            if verify_kind == "predict_then_verify"
-            else "先让你用自己的话复述，再追问一个反例。",
-            "先预测，再核对，最后说差异。",
+            "先让你推演异常结果，再反转前提做压力核对。",
+            "先推演异常，再做前提反转核对。",
         )
+        traps = node.get("common_traps") if isinstance(node.get("common_traps"), list) else []
+        wrong_answers = [str(t.get("pattern") or "").strip() for t in traps if isinstance(t, dict) and str(t.get("pattern") or "").strip()][:3]
         steps.append({
             "index": idx,
-            "node_id": node_id,
-            "title": title,
-            "goal": f"能用自己的话讲清「{title}」的{focus}",
+            "node_id": node["node_id"],
+            "title": label,
+            "hidden_topic_label": label,
+            "goal": f"能不靠死记硬背讲透「{label}」的核心因果与失效边界",
             "mode": "explain" if idx == 0 else "ask",
             "explain_seed": explain_seed,
             "key_concepts": key_concepts,
-            "probe_question": f"「{title}」里{focus}成立的前提是什么？如果它不成立，结果会怎么变？",
-            "common_wrong_answers": [
-                f"只背结论，漏掉{focus}",
-                f"因果方向说反（{error}）",
-                "能复述名词但举不出反例边界",
-            ],
+            "probe_question": node["try_first_prompt"],
+            "try_first_prompt": node["try_first_prompt"],
+            "board_lines": list(node.get("board_lines") or []),
+            "rubric_points": list(rubrics),
+            "common_traps": list(traps),
+            "common_wrong_answers": wrong_answers or ["只背术语未讲清因果", "忽略前置约束导致因果倒置"],
+            "r5_verify_twist": node.get("r5_verify_twist") or "",
             "verify_kind": verify_kind,
             "verify_action": verify_action,
             "verify_predictions": _build_step_verify_predictions(
-                title=title,
+                title=label,
                 key_concepts=key_concepts,
                 subject_category=subject_category,
             ),
         })
 
-    # Structured prerequisite chain so the client can locate the real missing node instead of a static string.
     prerequisite_chain: list[dict[str, str]] = []
-    if steps:
+    if nodes:
         prerequisite_chain.append({
-            "node_id": f"{steps[0]['node_id']}-premise",
-            "label": _clip(f"{section_titles[0]}的定义与符号约定", 24),
-            "why_needed": f"没有这层定义，后面{_clip(focus_parts[0], 16)}就无从判断",
+            "node_id": f"{nodes[0]['node_id']}-premise",
+            "label": _clip(f"{nodes[0]['hidden_topic_label']}的触发前提", 24),
+            "why_needed": "抽离这层前提后，后续每一步推理都会落入单机/表层直觉误区",
         })
-    prerequisite_chain.append({
-        "node_id": "prereq-focus",
-        "label": _clip(focus_parts[0], 24),
-        "why_needed": f"这是本资料反复考察的核心机制，缺了它后续每一步都容易背结论",
-    })
-    if len(steps) > 1:
+    if len(nodes) > 1:
         prerequisite_chain.append({
-            "node_id": f"{steps[-1]['node_id']}-transfer",
-            "label": _clip(f"把{section_titles[-1]}迁移到新场景", 24),
-            "why_needed": "只有能迁移，才说明真正掌握而不是记住了措辞",
+            "node_id": f"{nodes[1]['node_id']}-mechanism",
+            "label": _clip(f"{nodes[1]['hidden_topic_label']}的核心机制", 24),
+            "why_needed": "这是整篇资料最容易发生因果倒置与关键词装懂的枢纽",
+        })
+        prerequisite_chain.append({
+            "node_id": f"{nodes[-1]['node_id']}-boundary",
+            "label": _clip(f"{nodes[-1]['hidden_topic_label']}的失效边界", 24),
+            "why_needed": "只有经得起前提反转压测，才算真正掌握而不是背诵措辞",
         })
 
-    predict_questions = [
-        f"如果{step['key_concepts'][0]}不成立，「{step['title']}」的结论会怎么变？"
-        for step in steps[:3]
-    ] or ["如果前提不成立，结论会怎么变？"]
-    verify_steps = [
-        "先让学生口头预测结果，再用反例或沙盒核对，最后让他说出差异原因",
-        "答错一次不直接给答案，改为二选一验证",
-    ]
+    misconceptions = [
+        str(t.get("pattern") or "")
+        for n in nodes[:3]
+        for t in (n.get("common_traps") or [])[:1]
+        if isinstance(t, dict) and t.get("pattern")
+    ] or ["只背术语不讲因果", "抽离前提导致因果倒置"]
 
     return {
         "schemaVersion": LESSON_PLAN_SCHEMA_VERSION,
-        "source": "rule-based-fallback",
+        "compiler_version": ADVERSARIAL_COMPILER_VERSION,
+        "source": source,
         "material_title": material_title,
         "subject_category": subject_category,
-        "goals": [step["goal"] for step in steps],
+        "nodes": nodes,
+        "compiler_trace": compiler_trace,
+        "goals": [s["goal"] for s in steps],
         "prerequisite_chain": prerequisite_chain,
-        "misconceptions": [error for error in error_parts] + [f"{step['key_concepts'][0]}与{step['key_concepts'][-1]}混为一谈" for step in steps[:2]],
-        "predict_questions": predict_questions,
-        "verify_steps": verify_steps,
+        "misconceptions": misconceptions,
+        "predict_questions": [n["r5_verify_twist"] for n in nodes[:3]],
+        "verify_steps": [
+            "先通过不剧透核心术语的 Try-First 故障推演暴露盲区",
+            "答对后追加 r5_verify_twist 前提反转压力测试",
+        ],
         "steps": steps,
     }
+
+
+def compile_lesson_plan_offline(payload: dict[str, Any]) -> dict[str, Any]:
+    """Run all 4 Passes deterministically offline (zero API Key, guaranteed Pass 4 lint-clean)."""
+    material_title = str(payload.get("material_title") or payload.get("course_name") or "未命名资料").strip() or "未命名资料"
+    chains = compiler_pass1_causal_distiller_offline(payload)
+    traps = compiler_pass2_trap_miner_offline(chains)
+    raw_nodes = compiler_pass3_codegen_offline(chains, traps, material_title)
+    lint_before = lint_compiled_nodes(raw_nodes)
+    repaired_nodes = [
+        repair_compiled_node_deterministic(n, n, idx) if n["node_id"] in lint_before["issues_by_node"] else n
+        for idx, n in enumerate(raw_nodes)
+    ]
+    lint_after = lint_compiled_nodes(repaired_nodes)
+    trace = {
+        "passes": [
+            {"id": "pass1_causal_distiller", "status": "ok", "mode": "deterministic", "chains": len(chains)},
+            {"id": "pass2_trap_miner", "status": "ok", "mode": "deterministic", "trap_groups": len(traps)},
+            {"id": "pass3_codegen", "status": "ok", "mode": "deterministic", "nodes": len(repaired_nodes)},
+            {
+                "id": "pass4_pedagogy_linter",
+                "status": "passed" if lint_after["passed"] else "repaired",
+                "mode": "deterministic",
+                "initial_issues": len(lint_before["all_issues"]),
+                "rewrite_attempts": 1 if lint_before["all_issues"] else 0,
+                "final_passed": lint_after["passed"],
+            },
+        ],
+        "node_count": len(repaired_nodes),
+        "lint_passed": lint_after["passed"],
+        "rewrite_attempts": 1 if lint_before["all_issues"] else 0,
+    }
+    return assemble_compiled_plan(repaired_nodes, payload, source="rule-based-fallback", compiler_trace=trace)
+
+
+def build_lesson_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic 4-Pass Adversarial Curriculum Compiler fallback (always succeeds, Pass 4 lint-clean)."""
+    return compile_lesson_plan_offline(payload)
 
 
 def _sanitize_prerequisites(raw: Any, fallback_chain: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -2794,7 +3700,7 @@ class StreamingTurnExtractor:
     def _locate_speech_start(self) -> int | None:
         if self._speech_start_idx is not None:
             return self._speech_start_idx
-        match = re.search(r'"speech"\s*:\s*"', self._clean_raw)
+        match = re.search(r'"(?:spoken_reply|speech)"\s*:\s*"', self._clean_raw)
         if match:
             self._speech_start_idx = match.end()
             self._parse_cursor = match.end()
