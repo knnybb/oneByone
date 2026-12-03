@@ -108,6 +108,9 @@ class WebUIRound5GateTests(unittest.TestCase):
             "runVerificationSandboxEngine",
             "requestGraduatedHint",
             "renderWorkspace",
+            "toggleTryFirstMode",
+            "startR1BlindShuffle",
+            "isEditableTarget",
         ):
             self.assertIn(marker, html_text, f"Missing expected feature marker: {marker}")
 
@@ -154,11 +157,8 @@ class WebUIRound5GateTests(unittest.TestCase):
 
         if not node_bin:
             # Fallback strict DOM / function presence verification when Node is unavailable
-            for tab in (
-                "current", "knowledgeMap", "questions", "vocabTest",
-                "englishReading", "musicTheory", "songPractice", "notes", "article", "files",
-            ):
-                self.assertIn(f"state.activeTab === '{tab}'", html_text)
+            for marker in ("evidenceCanvasZone", "liveRubricZone", "renderEvidenceCanvasHtml", "renderLiveRubricHtml"):
+                self.assertIn(marker, html_text)
             self.assertNotIn("敬请期待", html_text)
             return
 
@@ -219,10 +219,13 @@ const sandbox = {
   RegExp,
   Promise,
   Error,
+  AbortController: class { constructor() { this.signal = {}; } abort() {} },
   encodeURIComponent,
   decodeURIComponent,
   setTimeout: () => 1,
   clearTimeout: () => {},
+  setInterval: () => 1,
+  clearInterval: () => {},
   requestAnimationFrame: () => 1,
   localStorage: {
     getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
@@ -252,12 +255,16 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 
 vm.runInNewContext(
-  jsCode + "\n; globalThis.__export = { COURSES, state, evaluateAnswerDetailed, scriptedTurnDecide, clearGraduatedClues, requestGraduatedHint, publishBoard, advanceBoardRevealAlongPlan, revealEntireBoard, renderWorkspace, renderErrorGeneBar, runVerificationSandboxEngine, curCourse, curStep, selectCourse, createWsolaProcessor, timeStretchInt16PCM, encodeWavMono16k, uint8ToBase64, buildEffectiveVoiceInstruction, VOICE_TONE_PRESETS, applyVoiceTonePreset };",
+  jsCode + "\n; globalThis.__export = { COURSES, state, evaluateAnswerDetailed, scriptedTurnDecide, clearGraduatedClues, requestGraduatedHint, publishBoard, advanceBoardRevealAlongPlan, revealEntireBoard, renderWorkspace, renderErrorGeneBar, runVerificationSandboxEngine, curCourse, curStep, selectCourse, createWsolaProcessor, timeStretchInt16PCM, encodeWavMono16k, uint8ToBase64, buildEffectiveVoiceInstruction, VOICE_TONE_PRESETS, applyVoiceTonePreset, toggleTryFirstMode, startFeynman, startR1BlindShuffle, resetSilenceTimer, isEditableTarget };",
   sandbox
 );
 const api = sandbox.__export;
 
-// 1. 初始化课程但不触发网络/canvas 循环
+// 1. 初始化课程：收敛为唯一黄金 Redis 课 + 默认 Push-to-Talk
+assert.strictEqual(api.COURSES.length, 1, 'Web 端应收敛为唯一 Redis 黄金示范课');
+assert.strictEqual(api.COURSES[0].id, 'redis');
+assert.strictEqual(api.state.voiceMode, 'ptt', '默认应为按空格 Push-to-Talk');
+
 sandbox.renderCourseSelect = () => {};
 sandbox.renderEngineStatusPill = () => {};
 api.selectCourse(api.COURSES[0].id);
@@ -280,7 +287,7 @@ const carry2 = api.evaluateAnswerDetailed('接着再删除缓存', ['更新数�
 assert.strictEqual(carry2.accepted, true, 'R4 跨轮补全后应通过');
 assert.ok(carry2.carried.includes('更新数据库'));
 
-// 3. 第 3 轮卡壳不得直接泄题过关，应给出二选一验真 + nextAction=listen
+// 3. 第 3 轮卡壳：旧逻辑不泄题，enable_safety_valve=true 时触发 3 轮安全阀解锁
 const attempt3Turn = api.scriptedTurnDecide({
   mode: 'ask',
   student_answer: '还是跟路由有关吧',
@@ -292,6 +299,19 @@ assert.strictEqual(attempt3Turn.accepted, false);
 assert.strictEqual(attempt3Turn.nextAction, 'listen');
 assert.strictEqual(attempt3Turn.rStage, 'R5');
 assert.ok(attempt3Turn.speech.includes('二选一'), '第3轮应触发不泄题二选一验真');
+
+const valveUnlock = api.scriptedTurnDecide({
+  mode: 'ask',
+  student_answer: '还是跟路由有关吧',
+  expected_keywords: ['更新数据库', '删除缓存'],
+  attempt_count: 3,
+  enable_safety_valve: true,
+  recent_partial_hits: []
+});
+assert.strictEqual(valveUnlock.accepted, true);
+assert.strictEqual(valveUnlock.scaffoldedPass, true);
+assert.strictEqual(valveUnlock.nextAction, 'advance');
+assert.strictEqual(valveUnlock.dueReviewHours, 24);
 
 // 4. 3 级阶梯线索（方向 -> 结构 -> 类比），禁止直接代答过关
 api.clearGraduatedClues();
@@ -313,15 +333,38 @@ assert.strictEqual(api.state.boardRevealCount, 2);
 api.revealEntireBoard();
 assert.strictEqual(api.state.boardRevealCount, 3);
 
-// 6. 全 10 类工作台标签真实渲染检查（无假 else 兜底卡）
-const tabs = ['current', 'knowledgeMap', 'questions', 'vocabTest', 'englishReading', 'musicTheory', 'songPractice', 'notes', 'article', 'files'];
-for (const tab of tabs) {
-  api.state.activeTab = tab;
-  api.renderWorkspace();
-  const html = sandbox.document.getElementById('panelContainer').innerHTML;
-  assert.ok(html && html.length > 80, `Tab ${tab} 应渲染真实工作台内容`);
-  assert.ok(!html.includes('敬请期待') && !html.includes('占位模块'), `Tab ${tab} 不得出现假兜底文案`);
-}
+// 6. 三区极简工作台渲染 + Try-First + 闭卷费曼遮罩 + R1 乱序盲抽 + 空格焦点隔离
+api.renderWorkspace();
+const leftHtml = sandbox.document.getElementById('panelContainer').innerHTML;
+const evHtml = sandbox.document.getElementById('evidenceCanvasZone').innerHTML;
+const rubricHtml = sandbox.document.getElementById('liveRubricZone').innerHTML;
+assert.ok(leftHtml.length > 80 && evHtml.includes('动态微板书') && rubricHtml.includes('实时过关清单'));
+assert.ok(rubricHtml.includes('今日纠偏'), '右下角应显示有效纠偏计数器');
+
+assert.strictEqual(api.isEditableTarget({ tagName: 'INPUT' }), true);
+assert.strictEqual(api.isEditableTarget({ tagName: 'TEXTAREA' }), true);
+assert.strictEqual(api.isEditableTarget({ tagName: 'DIV', isContentEditable: true }), true);
+assert.strictEqual(api.isEditableTarget({ tagName: 'BODY' }), false);
+
+api.state.voiceMode = 'auto';
+api.state.isListening = true;
+api.resetSilenceTimer('我觉得大概是因为');
+assert.strictEqual(api.state.silenceSecondsTotal, 6.0, '尾词停顿应为 3.5s + 2.5s = 6.0s');
+api.resetSilenceTimer('先改库再删缓存');
+assert.strictEqual(api.state.silenceSecondsTotal, 3.5, '常规免提静默阈值应为 3.5s');
+api.state.isListening = false;
+api.state.voiceMode = 'ptt';
+
+api.toggleTryFirstMode();
+assert.strictEqual(api.state.tryFirstEnabled, true);
+
+api.startFeynman();
+assert.strictEqual(api.state.feynmanBlindMode, true);
+assert.ok(sandbox.document.getElementById('evidenceCanvasZone').innerHTML.includes('feynman-blur-wrap blurred'));
+
+api.startR1BlindShuffle();
+assert.strictEqual(api.state.r1BlindMode, true);
+assert.ok(sandbox.document.getElementById('panelContainer').innerHTML.includes('R1 乱序盲抽'));
 
 // 7. R5 动态验真沙盒应按不同策略分叉
 const badStrategy = api.runVerificationSandboxEngine(api.curCourse(), api.curStep(), '先删缓存再改库就能始终保持一致');
@@ -356,26 +399,16 @@ assert.ok(b64.startsWith('UklGR'), 'WAV Base64 应以 RIFF 头 UklGR 开头');
 api.selectCourse('redis');
 api.applyVoiceTonePreset('warm_tutor');
 assert.ok(api.buildEffectiveVoiceInstruction('解释缓存穿透').includes('Mandarin'));
-api.selectCourse('english');
 assert.ok(api.buildEffectiveVoiceInstruction('Please explain scrutinize').includes('English'));
 
-// 9. DOM XSS 防护：恶意课程/错题 ID 与 errorGene 键名不得生成内联 onclick JS 拼接
+// 9. DOM XSS 防护：恶意 errorGene 键名不得生成内联 onclick JS 拼接
 const course = api.curCourse();
-course.wrongQuestions = [
-  { id: "w');throw new Error('xss')//", code: 'XSS-1', question: '测试题目', criteria: '测试标准', streak: 0, resolved: false, dismissed: false, options: [{ letter: 'A', text: '选项', value: "opt');alert(1)//" }] }
-];
-api.state.activeTab = 'questions';
-api.renderWorkspace();
-const qHtml = sandbox.document.getElementById('panelContainer').innerHTML;
-assert.ok(!qHtml.includes('onclick="'), 'questions tab 不应使用动态内联 onclick');
-assert.ok(qHtml.includes('data-action="quizWrongQuestion"'), '应通过 data-action 委派');
-assert.ok(!qHtml.includes("w');throw"), '原始未转义引号不得注入属性');
-
 api.state.errorGeneByCourse[course.id] = { "g');alert(1)//": 2 };
 api.renderErrorGeneBar();
 const geneHtml = sandbox.document.getElementById('errorGeneBar').innerHTML;
 assert.ok(!geneHtml.includes('onclick="'), 'errorGeneBar 不应使用内联 onclick');
 assert.ok(geneHtml.includes('data-action="practiceErrorGene"'));
+assert.ok(!geneHtml.includes("g');alert"), '原始未转义引号不得注入属性');
 
 console.log('WEB_NODE_SANDBOX_OK');
 """

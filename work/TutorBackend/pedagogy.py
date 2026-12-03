@@ -174,6 +174,7 @@ _KNOWN_SYSTEM_EVIDENCE_PREFIXES = (
     "rule-match:", "rule-miss:", "negated:", "scaffold:", "meta-intent:",
     "r4-", "partial-hit:", "missing:", "scripted-rules", "gateway-",
     "anchor:", "mode:", "scripted-mode-turn",
+    "state-machine:", "fast-filter:", "judge:",
 )
 
 _THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>", flags=re.IGNORECASE)
@@ -520,8 +521,331 @@ def resolve_turn_mode(payload: dict[str, Any]) -> str:
     except (TypeError, ValueError):
         step_index = 0
     if not str(payload.get("student_answer") or "").strip():
+        if coerce_bool(payload.get("try_first") or payload.get("tryFirst"), default=False):
+            return "ask"
         return "explain" if step_index == 0 else "transition"
     return "ask"
+
+
+JUDGE_ANSWER_QUALITIES = frozenset({
+    "genuine_reasoning",
+    "keyword_stuffing",
+    "reversed_causality",
+    "negation_slip",
+    "vague_guess",
+    "off_topic",
+    "meta_intent",
+})
+JUDGE_META_INTENTS = frozenset({
+    "none",
+    "request_analogy",
+    "request_prereq",
+    "skip",
+    "feynman",
+    "unclear",
+})
+
+
+def classify_fast_filter(payload: dict[str, Any], *, has_gateway: bool) -> dict[str, str]:
+    """5ms local fast-filter: ONLY intercepts empty/meta/explicit-refusal or offline fallback.
+
+    When a gateway API key is configured and the student gives a substantive explanation,
+    local keyword rules are NEVER allowed to auto-pass; routing MUST invoke Fast Judge LLM.
+    """
+    mode = resolve_turn_mode(payload)
+    if mode != "ask":
+        return {"action": "non_grading", "intent": mode, "reason": f"fast-filter:mode-{mode}"}
+
+    answer = str(payload.get("student_answer") or "").strip()
+    if not answer:
+        return {"action": "empty", "intent": "empty", "reason": "fast-filter:empty-answer"}
+
+    expected = as_str_list(payload.get("expected_keywords"), max_items=16)
+    intent = detect_classroom_intent(answer, expected)
+    if intent != "substantive":
+        # Note: if student wrote a full passing answer, detect_classroom_intent returned "substantive".
+        # Explicit refusal ("不知道"/"不会"/"忘了") or meta-commands ("跳过"/"换个例子") hit here.
+        return {"action": "meta", "intent": intent, "reason": f"fast-filter:intent-{intent}"}
+
+    if has_gateway:
+        return {"action": "needs_judge", "intent": "substantive", "reason": "fast-filter:requires-llm-judge"}
+    return {"action": "offline", "intent": "substantive", "reason": "fast-filter:offline-fallback"}
+
+
+def build_fast_judge_messages(payload: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+    """Build Prompt B (Cold Semantic Judge) messages for temperature=0, max_tokens<=150 JSON grading."""
+    topic_name = str(payload.get("section_title") or payload.get("phase") or payload.get("course_name") or "当前知识点").strip()
+    rubric = as_str_list(payload.get("expected_keywords"), max_items=16)
+    prior_hits = as_str_list(
+        payload.get("recent_partial_hits") or payload.get("recentPartialHits"),
+        max_items=12,
+    )
+    last_question = str(payload.get("question") or "").strip()
+    user_answer = str(payload.get("student_answer") or "").strip()
+
+    sys_prompt = (
+        "# Role\n"
+        "你是一个极其严谨、客观的底层认知评估裁判（Judge）。你不直接与学生对话，不提供鼓励、解释或教学建议。\n"
+        "你的唯一职责是对照 Rubric（核心因果要件清单），评估学生当前回答的真实理解程度，并输出严格合法的 JSON。\n\n"
+        "# Evaluation Rules\n"
+        "1. 识别大白话正解（防误杀）：只要学生用自己的话准确表达了底层因果逻辑，即使没有使用标准专业术语，也必须判定为命中（matched_points）。\n"
+        "2. 识破关键词堆砌（防装懂）：如果学生只罗列了专业名词但逻辑跳步或答非所问，不得判为命中，记入 misconceptions，并将 answer_quality 标为 keyword_stuffing。\n"
+        "3. 识别因果倒置与否定失误：如果学生把因果方向说反或误用否定，不得判为命中，记入 misconceptions，并将 answer_quality 标为 reversed_causality 或 negation_slip。\n"
+        "4. 识别元意图：若学生是在请求换类比、补前置、跳过或明确不会，将 meta_intent 设为对应值且 answer_quality 设为 meta_intent。\n"
+        "5. 严格输出 JSON，严禁输出 JSON 以外的任何文字或 Markdown 代码块。"
+    )
+    user_content = (
+        f"- 当前知识点：{topic_name}\n"
+        f"- 核心要件清单（Rubric）：{json.dumps(rubric, ensure_ascii=False)}\n"
+        f"- 历史已命中要件（prior_hits）：{json.dumps(prior_hits, ensure_ascii=False)}\n"
+        f"- 老师上一轮提问：{last_question}\n"
+        f"- 学生本轮回答：{user_answer}\n\n"
+        "请只输出以下严格 JSON：\n"
+        '{"matched_points":[],"missing_points":[],"misconceptions":[],'
+        '"answer_quality":"genuine_reasoning|keyword_stuffing|reversed_causality|negation_slip|vague_guess|off_topic|meta_intent",'
+        '"meta_intent":"none|request_analogy|request_prereq|skip|feynman|unclear",'
+        '"mastery_attribution":"full|partial|none","confidence":0.85}'
+    )
+    return sys_prompt, [{"role": "user", "content": user_content}]
+
+
+def is_valid_judge_payload(raw: Any) -> bool:
+    """Verify upstream response matches Prompt B Judge JSON schema rather than legacy Tutor schema."""
+    if not isinstance(raw, dict):
+        return False
+    return ("matched_points" in raw) and ("answer_quality" in raw or "missing_points" in raw)
+
+
+def _map_judge_point_to_rubric(point: str, rubric: list[str]) -> str:
+    """Map a Judge matched point to canonical rubric keyword when aligned, else keep point."""
+    norm_pt = _normalize_match_text(point)
+    if not norm_pt:
+        return ""
+    for kw in rubric:
+        norm_kw = _normalize_match_text(kw)
+        if not norm_kw:
+            continue
+        if norm_kw == norm_pt or norm_kw in norm_pt or norm_pt in norm_kw:
+            return kw
+    return point.strip()
+
+
+def apply_judge_verdict(payload: dict[str, Any], judge_raw: dict[str, Any]) -> dict[str, Any]:
+    """Tier-2 Deterministic State Machine: consume Judge JSON, compute R6, corrections, and safety valves."""
+    rubric = as_str_list(payload.get("expected_keywords"), max_items=16)
+    prior_hits = normalize_prior_hits(
+        payload.get("recent_partial_hits") or payload.get("recentPartialHits"),
+        rubric,
+    )
+    node_id = str(payload.get("node_id") or "").strip()
+    try:
+        attempt_count = max(1, int(payload.get("attempt_count") or 1))
+    except (TypeError, ValueError):
+        attempt_count = 1
+    try:
+        hit_hint_rungs = max(0, min(4, int(payload.get("hit_hint_rungs") or payload.get("hitHintRungs") or 0)))
+    except (TypeError, ValueError):
+        hit_hint_rungs = 0
+
+    raw_matched = as_str_list(judge_raw.get("matched_points"), max_items=12)
+    raw_missing = as_str_list(judge_raw.get("missing_points"), max_items=12)
+    misconceptions = as_str_list(judge_raw.get("misconceptions"), max_items=8)
+    quality = str(judge_raw.get("answer_quality") or "vague_guess").strip()
+    if quality not in JUDGE_ANSWER_QUALITIES:
+        quality = "vague_guess"
+    meta_intent = str(judge_raw.get("meta_intent") or "none").strip()
+    if meta_intent not in JUDGE_META_INTENTS:
+        meta_intent = "none"
+    attribution_raw = str(judge_raw.get("mastery_attribution") or "none").strip()
+    confidence = coerce_confidence(judge_raw.get("confidence", 0.85))
+
+    if quality == "meta_intent" or meta_intent != "none":
+        return {
+            "accepted": False,
+            "nextAction": "advance" if meta_intent == "skip" else "listen",
+            "partialHits": prior_hits,
+            "missingConcepts": raw_missing or [kw for kw in rubric if kw not in prior_hits],
+            "misconceptions": misconceptions,
+            "answerQuality": "meta_intent",
+            "metaIntent": meta_intent,
+            "errorType": "confusion" if meta_intent != "skip" else "none",
+            "rStage": "R4",
+            "scaffoldLevel": 1,
+            "r6Attribution": "none",
+            "masteryDeltas": [{"nodeID": node_id, "state": "needsReview"}] if (node_id and meta_intent == "skip") else [],
+            "scaffoldedPass": False,
+            "correctionDelta": 0,
+            "dueReviewHours": 24 if meta_intent == "skip" else 0,
+            "valveStage": f"meta:{meta_intent}",
+            "forbiddenTerms": [kw for kw in rubric if kw not in prior_hits],
+            "directive": f"学生触发元意图（{meta_intent}）：不惩罚不扣分，直接按该请求响应（换类比/补前置/或标记跳过）。",
+            "confidence": confidence,
+        }
+
+    # Combine prior hits + newly matched points (mapped onto rubric when possible)
+    combined_hits: list[str] = list(prior_hits)
+    new_hits: list[str] = []
+    for pt in raw_matched:
+        mapped = _map_judge_point_to_rubric(pt, rubric)
+        if mapped and mapped not in combined_hits:
+            combined_hits.append(mapped)
+        if mapped and mapped not in prior_hits and mapped not in new_hits:
+            new_hits.append(mapped)
+
+    # Guard against fake passes: keyword stuffing / reversed causality / negation slip cannot pass
+    blocked_quality = quality in {"keyword_stuffing", "reversed_causality", "negation_slip", "vague_guess", "off_topic"}
+    if rubric:
+        combined_norm = {_normalize_match_text(h) for h in combined_hits}
+        remaining_missing = [kw for kw in rubric if _normalize_match_text(kw) not in combined_norm]
+        # Respect judge missing_points if judge explicitly flagged uncovered rubric points
+        for mp in raw_missing:
+            mapped_mp = _map_judge_point_to_rubric(mp, rubric)
+            if mapped_mp and mapped_mp not in remaining_missing and _normalize_match_text(mapped_mp) not in combined_norm:
+                remaining_missing.append(mapped_mp)
+    else:
+        remaining_missing = raw_missing
+
+    accepted = (
+        not blocked_quality
+        and not misconceptions
+        and not remaining_missing
+        and (bool(combined_hits) or attribution_raw == "full")
+        and confidence >= 0.55
+    )
+
+    if quality == "reversed_causality":
+        error_type = "reversed_causality"
+    elif quality == "negation_slip":
+        error_type = "negation_slip"
+    elif quality == "keyword_stuffing":
+        error_type = "concept_confusion"
+    elif quality == "off_topic":
+        error_type = "off_topic"
+    elif accepted:
+        error_type = "none"
+    elif combined_hits:
+        error_type = "partial"
+    else:
+        error_type = "missing_premise"
+
+    had_prior_struggle = (
+        attempt_count >= 2
+        or bool(prior_hits)
+        or bool(payload.get("due_wrong_question_id"))
+        or coerce_bool(payload.get("had_prior_misconception"), default=False)
+    )
+
+    if accepted:
+        is_independent = (attempt_count == 1 and not prior_hits and hit_hint_rungs == 0 and attribution_raw == "full")
+        r6_attr = "independent" if is_independent else "assisted"
+        mastery_state = "mastered" if is_independent else "learning"
+        correction_delta = 1 if (had_prior_struggle or bool(new_hits and prior_hits)) else 0
+        return {
+            "accepted": True,
+            "nextAction": "advance",
+            "partialHits": combined_hits,
+            "missingConcepts": [],
+            "misconceptions": [],
+            "answerQuality": quality,
+            "metaIntent": "none",
+            "errorType": "none",
+            "rStage": "R6" if not is_independent else resolve_r_stage(payload, accepted=True),
+            "scaffoldLevel": 0,
+            "r6Attribution": r6_attr,
+            "masteryDeltas": [{"nodeID": node_id, "state": mastery_state}] if node_id else [],
+            "scaffoldedPass": False,
+            "correctionDelta": correction_delta,
+            "dueReviewHours": 0,
+            "valveStage": "passed",
+            "forbiddenTerms": [],
+            "directive": (
+                f"判定通过（R6归属：{r6_attr}）。用1句简短肯定点出学生自己说对的因果链，不廉价吹捧，准备推进下一步。"
+            ),
+            "confidence": confidence,
+        }
+
+    # Not accepted -> Anti-loop Safety Valves
+    if attempt_count >= 3:
+        # Stuck 3 rounds -> Force unlock (scaffolded_pass) + 24h R1 due review + Error Gene
+        return {
+            "accepted": True,
+            "nextAction": "advance",
+            "partialHits": combined_hits,
+            "missingConcepts": remaining_missing,
+            "misconceptions": misconceptions,
+            "answerQuality": quality,
+            "metaIntent": "none",
+            "errorType": error_type,
+            "rStage": "R6",
+            "scaffoldLevel": 3,
+            "r6Attribution": "scaffolded_pass",
+            "masteryDeltas": [{"nodeID": node_id, "state": "needsReview"}] if node_id else [],
+            "scaffoldedPass": True,
+            "correctionDelta": 0,
+            "dueReviewHours": 24,
+            "valveStage": "scaffolded_pass_unlock",
+            "forbiddenTerms": [],  # Allowed to reveal 2-sentence derivation
+            "directive": (
+                "触发连续卡壳3轮防死循环安全阀（scaffolded_pass）："
+                "严禁继续拷问！请用2句极简大白话直接给出完整因果推导并放行推进，"
+                "同时点明该节点已标记为「辅助过关」并排入24小时后R1清旧账。"
+            ),
+            "confidence": max(confidence, 0.82),
+        }
+
+    if attempt_count == 2:
+        # Stuck 2 rounds -> Downgrade to binary-choice discrimination or error-spotting
+        return {
+            "accepted": False,
+            "nextAction": "listen",
+            "partialHits": combined_hits,
+            "missingConcepts": remaining_missing,
+            "misconceptions": misconceptions,
+            "answerQuality": quality,
+            "metaIntent": "none",
+            "errorType": error_type,
+            "rStage": "R4",
+            "scaffoldLevel": 2,
+            "r6Attribution": "none",
+            "masteryDeltas": [{"nodeID": node_id, "state": "learning"}] if (node_id and combined_hits) else [],
+            "scaffoldedPass": False,
+            "correctionDelta": 0,
+            "dueReviewHours": 0,
+            "valveStage": "binary_choice_or_spot_error",
+            "forbiddenTerms": remaining_missing,
+            "directive": (
+                "同一要件已连续卡壳2轮，强制降级：不要再开放式发问！"
+                "请先一句话指出刚暴露的具体漏洞（或肯定已命中部分），"
+                "然后改出一道「二选一辨析题」或「错误代码/因果挑错题」，禁止泄露forbidden_terms完整答案。"
+            ),
+            "confidence": confidence,
+        }
+
+    # Attempt 1 not accepted -> Targeted R4 probing
+    return {
+        "accepted": False,
+        "nextAction": "listen",
+        "partialHits": combined_hits,
+        "missingConcepts": remaining_missing,
+        "misconceptions": misconceptions,
+        "answerQuality": quality,
+        "metaIntent": "none",
+        "errorType": error_type,
+        "rStage": "R4" if combined_hits else resolve_r_stage(payload, is_partial=False, accepted=False),
+        "scaffoldLevel": 1,
+        "r6Attribution": "none",
+        "masteryDeltas": [{"nodeID": node_id, "state": "learning"}] if (node_id and combined_hits) else [],
+        "scaffoldedPass": False,
+        "correctionDelta": 0,
+        "dueReviewHours": 0,
+        "valveStage": "probe_missing",
+        "forbiddenTerms": remaining_missing,
+        "directive": (
+            "首轮未完整命中：若存在 misconceptions（如关键词堆砌/因果倒置）先一针见血点破错因；"
+            "若有 partialHits 先具体肯定已答对的那半边，再只抛1个反例或精准追问攻克 missing_points，严禁泄露 forbidden_terms。"
+        ),
+        "confidence": confidence,
+    }
 
 
 def _mode_directive(mode: str, step_index: int, step_count: int) -> str:
@@ -809,23 +1133,47 @@ def build_tutor_system_prompt(payload: dict[str, Any]) -> str:
 
     mode_note = _mode_directive(mode, step_index, step_count)
     mode_block = f"\n【本轮模式】{mode_note}" if mode_note else ""
+    try_first_block = ""
+    if coerce_bool(payload.get("try_first") or payload.get("tryFirst"), default=False) and not str(payload.get("student_answer") or "").strip():
+        try_first_block = (
+            "\n【Try-First 先考后讲开关已开启】严禁先讲结论或大段铺垫！直接甩出本节真实工程场景或反例问题，"
+            "先让学生凭直觉盲答暴露盲区，再针对卡点补全。"
+        )
+
+    state_decision = payload.get("_state_decision")
+    if isinstance(state_decision, dict):
+        directive = str(state_decision.get("directive") or "")
+        forbidden = as_str_list(state_decision.get("forbiddenTerms"), max_items=12)
+        misconceptions = as_str_list(state_decision.get("misconceptions"), max_items=8)
+        missing_pts = as_str_list(state_decision.get("missingConcepts"), max_items=8)
+        judge_block = (
+            f"\n【Tier-2 状态机强指令（必须绝对服从，严禁擅自更改过关或跳题状态）】\n"
+            f"- pedagogy_directive：{directive}\n"
+            f"- 严禁泄露词（forbidden_terms）：{json.dumps(forbidden, ensure_ascii=False)}\n"
+            f"- 学生刚暴露的误区：{json.dumps(misconceptions, ensure_ascii=False)}\n"
+            f"- 仍需攻克的缺口：{json.dumps(missing_pts, ensure_ascii=False)}\n"
+            "注意：状态机已裁决本轮过关状态，你的口语回复严格控制在 80–110 字以内（适合 15–20 秒听完），"
+            "每次只抛 1 个聚焦追问或反例，并输出 boardAnchor（<=25 字核心问题锚点）与 3–5 行增量板书。"
+        )
+    else:
+        judge_block = ""
 
     return (
         f"你是「同桌老师」oneByone 1对1真人风格语音私教，不是通用聊天机器人。\n"
         f"当前课程：《{course_name}》（学科：{subject_category}）。{progress_note}{node_note}{mastery_note}{board_note}{material_note}{progress_recall}\n"
         f"【学科教学策略包】重点考察：{pack['focus']}；常见错因：{pack['error_focus']}；"
         f"板书风格：{pack['board_style']}；类比思路：{pack['analogy_hint']}。\n"
-        f"【当前课堂阶段】{r_directive}{mode_block}\n"
+        f"【当前课堂阶段】{r_directive}{mode_block}{try_first_block}{judge_block}\n"
         f"【核心采分概念】{expected_str}\n"
         f"【防泄题与脚手架规则】{leak_rule}\n"
         f"【判分与说话要求】\n"
-        "1. 每次口语严格 2-4 句自然大白话（<=180字），不输出 <think> 思考过程，末句必须提出具体追问或交还话筒。\n"
+        "1. 每次口语严格 2-4 句自然大白话（<=180字；若有状态机指令则 <=110字），不输出 <think> 思考过程，末句必须提出具体追问或交还话筒。\n"
         "2. 严格区分全对与半对：只命中部分核心概念时，必须设 accepted=false、nextAction=\"listen\"、rStage=\"R4\"，先具体肯定答对部分，再顺势追问漏掉部分。\n"
         "3. evidence 必须非空，且严格引用上述资料依据、题干条件或学生回答原话片段，禁止编造。\n"
         "4. 板书要像真人边讲边写：boardLines 只放本轮新增的 3-6 行，不要把整块结论一次性写满；"
-        "boardAction.revealIndex 指向本轮讲到第几行，highlightLineIndexes 圈出重点。\n"
+        "boardAnchor 放 1 句 <=25 字核心问题锚点；boardAction.revealIndex 指向本轮讲到第几行，highlightLineIndexes 圈出重点。\n"
         "5. 只输出一个 JSON 对象，且第一个键必须是 \"speech\"：\n"
-        '{"speech":"2-4句口语(<=180字)","boardLines":["板书行1","板书行2"],"boardAction":{"lines":["板书行1"],'
+        '{"speech":"2-4句口语(<=110字)","boardAnchor":"<=25字微板书核心一问","boardLines":["板书行1","板书行2"],"boardAction":{"lines":["板书行1"],'
         '"revealIndex":1,"highlightLineIndexes":[0],"emphasisTerms":["核心词"],"strikeLineIndexes":[]},'
         '"nextAction":"listen|advance|hold","mode":"explain|ask|transition|recap",'
         '"expectedConcepts":["核心词"],"partialHits":["命中词"],"missingConcepts":["缺失词"],'
@@ -1143,7 +1491,10 @@ def guardian_validate(
         mastery_deltas = [d for d in mastery_deltas if d.get("state") != "mastered"]
         append_unique_tag(evidence, "guardian:blocked-non-substantive-pass")
 
-    if ctx and not accepted and is_speech_leaking_answer(
+    state_decision = ctx.get("_state_decision") if isinstance(ctx, dict) else None
+    is_valve_unlock = isinstance(state_decision, dict) and state_decision.get("valveStage") == "scaffolded_pass_unlock"
+
+    if ctx and not accepted and not is_valve_unlock and is_speech_leaking_answer(
         speech,
         ctx_expected,
         student_answer=ctx_answer,
@@ -1183,6 +1534,10 @@ def guardian_validate(
         speech = speech[:236].rstrip() + "。"
         append_unique_tag(evidence, "guardian:clamped-speech-length")
 
+    if isinstance(state_decision, dict) and mode == "ask":
+        append_unique_tag(evidence, f"state-machine:{state_decision.get('valveStage') or 'locked'}")
+        confidence = max(confidence, coerce_confidence(state_decision.get("confidence", 0.85)))
+
     if is_remote:
         meaningful = [item for item in evidence if not item.startswith("guardian:")]
         if subject_category in STRICT_CATEGORIES and not meaningful:
@@ -1203,6 +1558,33 @@ def guardian_validate(
         if len(filtered_deltas) != len(mastery_deltas):
             mastery_deltas = filtered_deltas
             append_unique_tag(evidence, "guardian:blocked-unverified-mastery")
+
+    # Deterministic Tier-2 state machine lock when Judge verdict drove the turn
+    if isinstance(state_decision, dict) and mode == "ask":
+        accepted = bool(state_decision.get("accepted", accepted))
+        next_action = str(state_decision.get("nextAction") or next_action)
+        partial_hits = as_str_list(state_decision.get("partialHits"), max_items=12)
+        missing_concepts = as_str_list(state_decision.get("missingConcepts"), max_items=12)
+        mastery_deltas = _sanitize_mastery_deltas(state_decision.get("masteryDeltas"))
+        r_stage = str(state_decision.get("rStage") or r_stage)
+        validated["errorType"] = str(state_decision.get("errorType") or validated.get("errorType") or "none")
+        validated["scaffoldLevel"] = int(state_decision.get("scaffoldLevel") or 0)
+        validated["scaffoldedPass"] = bool(state_decision.get("scaffoldedPass", False))
+        validated["correctionDelta"] = int(state_decision.get("correctionDelta") or 0)
+        validated["dueReviewHours"] = int(state_decision.get("dueReviewHours") or 0)
+        validated["valveStage"] = str(state_decision.get("valveStage") or "")
+        validated["r6Attribution"] = str(state_decision.get("r6Attribution") or "none")
+        validated["judgeMeta"] = {
+            "answerQuality": state_decision.get("answerQuality", ""),
+            "metaIntent": state_decision.get("metaIntent", "none"),
+            "misconceptions": state_decision.get("misconceptions", []),
+            "confidence": state_decision.get("confidence", confidence),
+        }
+
+    raw_anchor = str(validated.get("boardAnchor") or "").strip()
+    if not raw_anchor:
+        raw_anchor = str(ctx.get("question") or "").strip() or (cleaned_board[0] if cleaned_board else "聚焦核心因果链")
+    validated["boardAnchor"] = _clip(raw_anchor, 28)
 
     validated["speech"] = speech
     validated["boardLines"] = cleaned_board
@@ -1723,7 +2105,25 @@ def scripted_turn_decide(payload: dict[str, Any]) -> dict[str, Any]:
         next_action = "listen"
         confidence = 0.88
         deltas = []
-        if negated:
+        enable_safety_valve = coerce_bool(
+            payload.get("enable_safety_valve") or payload.get("three_tier"),
+            default=False,
+        )
+        if enable_safety_valve:
+            focus_head = pack["focus"].split("、")[0]
+            error_type = "reversed_causality" if negated else "missing_premise"
+            speech = (
+                f"连续卡壳 2 轮，我们降维做一道二选一辨析：关于「{focus_head}」，"
+                "A) 并发交错时直接覆盖会丢状态；B) 顺序颠倒完全无影响。你选哪个？顺便挑出错误选项错在哪。"
+            )
+            board = [
+                f"{course_name} · 2轮安全阀降级（二选一辨析）",
+                f"A) 并发时序/状态有副作用  vs  B) 顺序无影响",
+            ]
+            evidence = ["scaffold:attempt-2", "state-machine:binary_choice_or_spot_error", f"rule-miss:expected({','.join(meaningful_expected[:3])})"]
+            if negated:
+                append_unique_tag(evidence, f"negated:{','.join(negated[:2])}")
+        elif negated:
             rev = "、".join(negated[:2])
             error_type = "reversed_causality"
             speech = (
@@ -1731,6 +2131,7 @@ def scripted_turn_decide(payload: dict[str, Any]) -> dict[str, Any]:
                 "围绕它的前置触发条件再重说一遍？"
             )
             evidence = ["scaffold:attempt-2", f"negated:{rev}", f"rule-miss:expected({','.join(meaningful_expected[:3])})"]
+            board = [f"{course_name} · 二阶类比引导", f"切入点：{pack['board_style']}"]
         else:
             error_type = "missing_premise"
             speech = (
@@ -1738,27 +2139,58 @@ def scripted_turn_decide(payload: dict[str, Any]) -> dict[str, Any]:
                 f"带着这个画面去想「{pack['focus'].split('、')[0]}」，再用自己的话串一遍试试？"
             )
             evidence = ["scaffold:attempt-2", f"rule-miss:expected({','.join(meaningful_expected[:3])})"]
-        board = [f"{course_name} · 二阶类比引导", f"切入点：{pack['board_style']}"]
+            board = [f"{course_name} · 二阶类比引导", f"切入点：{pack['board_style']}"]
     else:
-        # attempt_count >= 3: DO NOT reveal full answer or force advance; provide higher-order guided verification
-        r_stage = "R4"
-        scaffold_level = 3
-        next_action = "listen"
-        confidence = 0.86
-        error_type = "reversed_causality" if negated else "missing_premise"
-        focus_head = pack["focus"].split("、")[0]
-        speech = (
-            f"这题卡住很正常，我们把它拆成最小一步验证：先只判断「{focus_head}」这个前提成立时，"
-            "系统/结论是立刻生效，还是必须避开某个副作用？说说你的判断和一句话理由。"
+        enable_safety_valve = coerce_bool(
+            payload.get("enable_safety_valve") or payload.get("three_tier"),
+            default=False,
         )
-        board = [
-            f"{course_name} · 高阶脚手架验证 (第{attempt_count}轮)",
-            f"最小验证步：判断「{focus_head}」的因果后果",
-        ]
-        evidence = ["scaffold:attempt-3-verify", f"rule-miss:expected({','.join(meaningful_expected[:3])})"]
-        if negated:
-            append_unique_tag(evidence, f"negated:{','.join(negated[:2])}")
-        deltas = [{"nodeID": node_id, "state": "needsReview"}] if node_id else []
+        if enable_safety_valve:
+            # Hardcoded 3-round anti-loop unlock (scaffolded_pass) -> 2-sentence derivation + 24h R1 queue
+            r_stage = "R6"
+            scaffold_level = 3
+            accepted = True
+            next_action = "advance"
+            confidence = 0.85
+            error_type = "reversed_causality" if negated else "missing_premise"
+            key_summary = "、".join(meaningful_expected[:3]) or pack["focus"].split("、")[0]
+            speech = (
+                f"连续卡壳3轮触发防死循环解锁：核心逻辑是抓住「{key_summary}」，"
+                "先保证因果顺序和边界条件成立。已记入辅助过关（scaffolded_pass），24小时后进R1清旧账，我们先往下推进。"
+            )
+            board = [
+                f"{course_name} · 3轮安全阀解锁 (scaffolded_pass)",
+                f"核心推导：{key_summary}",
+                "已写入 Error Gene，24小时后 R1 自动回炉",
+            ]
+            evidence = [
+                "scaffold:attempt-3-unlock",
+                "state-machine:scaffolded_pass_unlock",
+                f"rule-miss:expected({','.join(meaningful_expected[:3])})",
+            ]
+            if negated:
+                append_unique_tag(evidence, f"negated:{','.join(negated[:2])}")
+            deltas = [{"nodeID": node_id, "state": "needsReview"}] if node_id else []
+        else:
+            # attempt_count >= 3 legacy behavior: DO NOT reveal full answer or force advance
+            r_stage = "R4"
+            scaffold_level = 3
+            next_action = "listen"
+            confidence = 0.86
+            error_type = "reversed_causality" if negated else "missing_premise"
+            focus_head = pack["focus"].split("、")[0]
+            speech = (
+                f"这题卡住很正常，我们把它拆成最小一步验证：先只判断「{focus_head}」这个前提成立时，"
+                "系统/结论是立刻生效，还是必须避开某个副作用？说说你的判断和一句话理由。"
+            )
+            board = [
+                f"{course_name} · 高阶脚手架验证 (第{attempt_count}轮)",
+                f"最小验证步：判断「{focus_head}」的因果后果",
+            ]
+            evidence = ["scaffold:attempt-3-verify", f"rule-miss:expected({','.join(meaningful_expected[:3])})"]
+            if negated:
+                append_unique_tag(evidence, f"negated:{','.join(negated[:2])}")
+            deltas = [{"nodeID": node_id, "state": "needsReview"}] if node_id else []
 
     if recurring_genes:
         speech, board = _apply_error_gene_intervention(
@@ -1776,8 +2208,22 @@ def scripted_turn_decide(payload: dict[str, Any]) -> dict[str, Any]:
         highlight=[len(board) - 1] if recurring_genes else [],
         emphasis=matched[:3] + missing[:2],
     )
+    scaffolded_pass = "state-machine:scaffolded_pass_unlock" in evidence
+    had_prior_struggle = (
+        attempt_count >= 2
+        or bool(prior_hits)
+        or bool(payload.get("due_wrong_question_id"))
+        or coerce_bool(payload.get("had_prior_misconception"), default=False)
+    )
+    correction_delta = 1 if (accepted and not scaffolded_pass and had_prior_struggle) else 0
+    r6_attr = (
+        "scaffolded_pass"
+        if scaffolded_pass
+        else ("independent" if (accepted and attempt_count == 1 and not prior_hits) else ("assisted" if accepted else "none"))
+    )
     return {
         "speech": speech,
+        "boardAnchor": _clip(question or (board[0] if board else "聚焦核心因果链"), 28),
         "boardLines": board_action["lines"],
         "boardAction": board_action,
         "revealPlan": board_action["revealPlan"],
@@ -1795,6 +2241,10 @@ def scripted_turn_decide(payload: dict[str, Any]) -> dict[str, Any]:
         "evidence": evidence,
         "accepted": accepted,
         "replaced": False,
+        "scaffoldedPass": scaffolded_pass,
+        "correctionDelta": correction_delta,
+        "dueReviewHours": 24 if scaffolded_pass else 0,
+        "r6Attribution": r6_attr,
     }
 
 

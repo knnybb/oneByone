@@ -146,21 +146,19 @@
     .app {
       height: 100vh;
       display: grid;
-      grid-template-columns: 332px 1fr;
+      grid-template-columns: 45% 55%;
     }
 
-    /* Left Voice Presence Rail */
+    /* Left Zone (45%): 1v1 Socratic Dialogue Stage */
     .stage {
       position: relative;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      align-items: center;
-      padding: 16px 18px 20px;
+      display: grid;
+      grid-template-rows: auto auto 1fr auto;
+      padding: 14px 20px 14px;
       background: linear-gradient(180deg, var(--bg-stage) 0%, var(--bg-stage-bottom) 100%);
       border-right: 1px solid var(--line);
-      user-select: none;
-      overflow-y: auto;
+      overflow: hidden;
+      min-width: 0;
     }
 
     .stage-top {
@@ -262,33 +260,46 @@
 
     .orb-zone {
       display: flex;
-      flex-direction: column;
+      flex-direction: row;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       width: 100%;
-      margin: 10px 0;
+      margin: 10px 0 8px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow-card);
     }
 
     .orb-canvas-wrap {
       position: relative;
-      width: 192px;
-      height: 192px;
+      width: 68px;
+      height: 68px;
       display: grid;
       place-items: center;
       cursor: pointer;
       border-radius: 50%;
+      flex-shrink: 0;
     }
 
     canvas#orb {
-      width: 192px;
-      height: 192px;
+      width: 68px;
+      height: 68px;
+    }
+
+    .orb-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
 
     .orb-hint {
       font-size: 11px;
       font-weight: 500;
       color: var(--ink-tertiary);
-      text-align: center;
       letter-spacing: 0.01em;
     }
 
@@ -356,14 +367,165 @@
     }
 
     .live-caption {
-      min-height: 36px;
-      max-width: 288px;
-      text-align: center;
+      min-height: 20px;
+      text-align: left;
       color: var(--ink-secondary);
-      font-size: 12.5px;
-      line-height: 1.55;
-      margin: 2px 0 0;
+      font-size: 12px;
+      line-height: 1.45;
+      margin: 0;
       user-select: text;
+    }
+
+    .right-split {
+      display: grid;
+      grid-template-rows: minmax(0, 1.75fr) minmax(0, 1fr);
+      gap: 14px;
+      padding: 16px 22px 18px;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .zone-card {
+      position: relative;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .zone-head {
+      padding: 10px 14px;
+      background: var(--surface-muted);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .zone-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .board-anchor-pill {
+      padding: 8px 12px;
+      border-radius: 9px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(15, 107, 98, 0.25);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .feynman-blur-wrap {
+      position: relative;
+    }
+    .feynman-blur-wrap.blurred .feynman-blur-target {
+      filter: blur(8px);
+      user-select: none;
+      pointer-events: none;
+      opacity: 0.55;
+    }
+    .feynman-blind-overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      padding: 16px;
+      background: rgba(247, 244, 238, 0.45);
+      backdrop-filter: blur(2px);
+      border-radius: 10px;
+      z-index: 4;
+    }
+    html[data-theme="dark"] .feynman-blind-overlay {
+      background: rgba(20, 19, 17, 0.52);
+    }
+
+    .rubric-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rubric-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface-solid);
+      font-size: 12.5px;
+    }
+    .rubric-status {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .rubric-status.unhit { background: var(--surface-muted); color: var(--ink-tertiary); }
+    .rubric-status.independent { background: var(--accent-soft); color: var(--accent); }
+    .rubric-status.assisted { background: var(--blue-soft); color: var(--blue); }
+    .rubric-status.flaw { background: var(--danger-soft); color: var(--danger); }
+
+    .correction-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: var(--mono);
+    }
+
+    .try-first-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .try-first-toggle.active {
+      background: var(--amber-soft);
+      color: var(--amber);
+      border-color: rgba(154, 77, 9, 0.35);
+    }
+
+    .left-content {
+      overflow-y: auto;
+      padding: 6px 2px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    .type-drawer.always-open {
+      display: flex;
+      margin-top: 2px;
     }
 
     .error-gene-bar {
@@ -1590,7 +1752,7 @@
     }
 
     /* Responsive Adaptation */
-    @media (max-width: 920px) {
+    @media (max-width: 960px) {
       html, body { overflow: auto; }
       .app {
         height: auto;
@@ -1601,18 +1763,19 @@
         border-right: none;
         border-bottom: 1px solid var(--line);
         padding: 14px 16px 16px;
-      }
-      .orb-canvas-wrap, canvas#orb {
-        width: 156px;
-        height: 156px;
+        overflow: visible;
       }
       .desk {
         height: auto;
         min-height: 70vh;
       }
-      .desk-header { padding: 12px 16px 0; }
-      .content { padding: 16px; }
-      .voice-dock { padding: 10px 16px 12px; }
+      .right-split {
+        grid-template-rows: auto auto;
+        padding: 14px 16px 18px;
+        overflow: visible;
+      }
+      .desk-header { padding: 12px 16px; }
+      .voice-dock { padding: 10px 0 0; }
       .voice-dock-main { flex-wrap: wrap; }
     }
 
@@ -1626,8 +1789,8 @@
 </head>
 <body>
   <div class="app">
-    <!-- Left Voice Presence Rail -->
-    <aside class="stage" aria-label="语音课堂舞台">
+    <!-- Left Zone (45%): 1v1 Socratic Dialogue Stage & First-Class Input -->
+    <aside class="stage" aria-label="一对一追问舞台">
       <div class="stage-top">
         <div class="brand">
           <div class="brand-icon" aria-hidden="true">同</div>
@@ -1637,6 +1800,9 @@
           </button>
         </div>
         <div class="icon-actions">
+          <button class="voice-status-pill" id="voiceStatusPill" onclick="handleVoiceStatusPillClick()" title="查看本地 Breeze 8080 语音状态或一键启动">
+            <i></i><span id="voiceStatusPillLabel">检测本地语音中…</span>
+          </button>
           <button class="icon-btn" id="themeToggleBtn" onclick="toggleTheme()" title="切换护眼暖纸 / 夜间深色主题" aria-label="切换明暗主题">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
@@ -1648,50 +1814,103 @@
 
       <div class="orb-zone">
         <div class="orb-canvas-wrap" onclick="handleOrbClick()" role="button" tabindex="0" aria-label="语音交互声波环，点击开讲或打断老师" onkeydown="if(event.key==='Enter')handleOrbClick()">
-          <canvas id="orb" width="420" height="420"></canvas>
+          <canvas id="orb" width="220" height="220"></canvas>
         </div>
-        <span class="orb-hint" id="orbHint">点击开讲 · 按 Space 随时打断或发言</span>
-        <div class="state-badge" aria-live="polite">
-          <span class="state-dot" id="stateDot" aria-hidden="true"></span>
-          <span id="stateText">准备就绪 · 点击开始一对一上课</span>
+        <div class="orb-meta">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div class="state-badge" aria-live="polite">
+              <span class="state-dot" id="stateDot" aria-hidden="true"></span>
+              <span id="stateText">准备就绪 · 点击开始或按空格说话</span>
+            </div>
+            <div class="controls" role="toolbar" aria-label="课堂语音控制" style="padding:3px 7px;gap:4px">
+              <button class="ctrl-btn primary" id="mainBtn" style="width:30px;height:30px" onclick="mainAction()" title="开始或继续讲解" aria-label="开始或继续讲解">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7,5 20,12 7,19"/></svg>
+              </button>
+              <button class="ctrl-btn" id="micBtn" style="width:28px;height:28px" onclick="toggleVoiceCapture()" title="按住或点击语音作答 / 打断" aria-label="语音回答或打断">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>
+              </button>
+              <button class="ctrl-btn" style="width:28px;height:28px" onclick="finishLesson()" title="R7 结课复盘诊断" aria-label="结课并生成诊断">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/></svg>
+              </button>
+              <button class="ctrl-btn danger" style="width:28px;height:28px" onclick="resetCourse()" title="从头开始本课" aria-label="重置本课进度">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+              </button>
+            </div>
+          </div>
+          <p class="live-caption" id="liveCaption">计算机后端架构 · 语音 + 键盘无缝混输</p>
+          <span class="orb-hint" id="orbHint">默认按 Space 说话 · 输入框打字时空格不拦截</span>
         </div>
-        <button class="voice-status-pill" id="voiceStatusPill" onclick="handleVoiceStatusPillClick()" title="查看本地 Breeze 8080 语音状态或一键启动">
-          <i></i><span id="voiceStatusPillLabel">检测本地语音中…</span>
-        </button>
-        <p class="live-caption" id="liveCaption">语音在场 · 支持流式推敲与同步演草板书</p>
-
-        <div class="error-gene-bar" id="errorGeneBar"></div>
       </div>
 
-      <div class="controls" role="toolbar" aria-label="课堂语音控制">
-        <button class="ctrl-btn primary" id="mainBtn" onclick="mainAction()" title="开始或继续讲解" aria-label="开始或继续讲解">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7,5 20,12 7,19"/></svg>
-        </button>
-        <button class="ctrl-btn" id="micBtn" onclick="toggleVoiceCapture()" title="语音回答 / 打断" aria-label="语音回答或打断">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>
-        </button>
-        <button class="ctrl-btn" onclick="finishLesson()" title="R7 结课复盘诊断" aria-label="结课并生成诊断">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/></svg>
-        </button>
-        <button class="ctrl-btn danger" onclick="resetCourse()" title="从头开始本课" aria-label="重置本课进度">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-        </button>
-      </div>
+      <!-- Socratic Dialogue Stream -->
+      <section class="left-content" id="panelContainer" aria-label="苏格拉底对话流"></section>
+
+      <!-- Bottom Input & Emergency Dock -->
+      <footer class="voice-dock" style="padding:10px 0 0;background:transparent">
+        <div class="helper-strip">
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <button class="socratic-chip" onclick="explainAnalogy()" title="快捷键 Cmd+1 / Ctrl+1">💡 换类比 <kbd style="font-size:10px;opacity:.7">⌘1</kbd></button>
+            <button class="socratic-chip" onclick="triggerPrereq()" title="快捷键 Cmd+2 / Ctrl+2">🧩 补前置 <kbd style="font-size:10px;opacity:.7">⌘2</kbd></button>
+            <button class="socratic-chip" id="feynmanBtn" onclick="startFeynman()" title="快捷键 Cmd+3 / Ctrl+3（闭卷遮罩板书）">✋ 闭卷费曼 <kbd style="font-size:10px;opacity:.7">⌘3</kbd></button>
+            <button class="socratic-chip" id="graduatedHintBtn" onclick="requestGraduatedHint()">阶梯线索 (1/3)</button>
+            <button class="socratic-chip" onclick="sendQuickClassroomUtterance('跳过这题')">跳过记错题</button>
+            <button class="socratic-chip" id="vadBargeInBtn" onclick="toggleVadBargeIn()" title="开启后老师说话时可直接开口自动打断">免按键打断：关</button>
+          </div>
+        </div>
+
+        <div class="clue-banner" id="clueBanner" style="display:none">
+          <span id="clueBannerText"></span>
+          <span class="badge blue">请自己作答</span>
+        </div>
+
+        <div class="type-drawer always-open" id="typeDrawer">
+          <input class="type-input" id="textAnswerInput" placeholder="直接打字作答（Enter 提交，此处敲空格正常输入，不触发录音）…" onkeydown="handleTextAnswerKeydown(event)" oninput="onDraftInputChange(this.value)" aria-label="文字回答输入框" />
+          <button class="module-mgr-btn primary" onclick="submitTextAnswer()">发送</button>
+        </div>
+
+        <div class="voice-dock-main">
+          <select class="mode-select" id="voiceModeSelect" onchange="changeVoiceMode(this.value)" aria-label="收音模式">
+            <option value="ptt" selected>按空格说话 (Push-to-Talk)</option>
+            <option value="auto">自动免提 (3.5s)</option>
+          </select>
+
+          <div class="voice-capsule" id="voiceCapsule">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span id="voiceStatusLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">按住或点按 Space 说话 · 支持随时打断</span>
+              <span id="countdownText" style="font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:10.5px;color:var(--ink-tertiary);white-space:nowrap"></span>
+            </div>
+            <div class="countdown-track" id="countdownTrack">
+              <div class="countdown-fill" id="countdownFill"></div>
+            </div>
+          </div>
+
+          <button class="module-mgr-btn" id="thoughtHoldBtn" onclick="toggleThoughtHold()" style="display:none" title="暂缓自动提交">再想一下</button>
+          <button class="module-mgr-btn primary" id="dockPrimaryBtn" onclick="handleDockPrimaryAction()">开始上课</button>
+        </div>
+      </footer>
     </aside>
 
-    <!-- Right Workspace -->
+    <!-- Right Column (55%): Top Evidence Canvas (35%) + Bottom Live Rubric (20%) -->
     <main class="desk">
-      <header class="desk-header">
-        <div class="header-top">
-          <div>
+      <header class="desk-header" style="padding:12px 22px">
+        <div class="header-top" style="align-items:center">
+          <div style="min-width:0">
             <div class="subject-bar">
-              <select class="subject-select" id="courseSelect" onchange="selectCourse(this.value)" aria-label="选择课程"></select>
+              <select class="subject-select" id="courseSelect" onchange="selectCourse(this.value)" aria-label="选择课程" style="display:none"></select>
+              <span class="badge">后端黄金示范课 · hm-dianping</span>
               <span class="badge" id="stepTag">清错题</span>
               <span class="badge amber" id="planStatusBadge" style="display:none"></span>
             </div>
-            <h1 class="course-title" id="courseTitle">编程 · Redis 缓存与双写一致性</h1>
+            <h1 class="course-title" id="courseTitle" style="font-size:16.5px;margin-top:4px">编程 · Redis 缓存与双写一致性</h1>
           </div>
-          <div class="progress-wrap">
+
+          <div class="progress-wrap" style="flex-wrap:wrap;justify-content:flex-end">
+            <button class="try-first-toggle" id="tryFirstBtn" onclick="toggleTryFirstMode()" title="开启后跳过讲解直接盲试开考，靠纠偏倒逼吸收">
+              ⚡ 跳过讲解直接开考：<span id="tryFirstStateLabel">关</span>
+            </button>
+            <span class="correction-pill" id="correctionCounterPill" title="真正发现盲区并当场修正闭环的次数">
+              有效纠偏：<span id="correctionCountValue">0</span> 次
+            </span>
             <button class="step-nav-btn" id="prevStepBtn" onclick="prevStep()" title="上一步" aria-label="上一步">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
@@ -1700,71 +1919,21 @@
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
             <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progressFill" style="width:20%"></div></div>
-            <button class="new-course-btn" onclick="openNewCourseModal()">+ 新建</button>
-            <button class="icon-btn" onclick="exportReport()" title="导出今日 Markdown 复盘战报">导出战报</button>
+            <button class="icon-btn" onclick="exportReport()" title="单向导出今日 Markdown 复盘战报">导出 .md 战报</button>
           </div>
         </div>
-
-        <div class="module-row">
-          <div class="tabs" id="moduleTabs" role="tablist" aria-label="学习工作区模块"></div>
-          <button class="module-mgr-btn" onclick="openModuleModal()" aria-label="管理可插拔模块">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-            <span>模块</span>
-          </button>
-        </div>
+        <div id="moduleTabs" style="display:none"></div>
       </header>
 
-      <section class="content" id="panelContainer"></section>
+      <div class="right-split">
+        <!-- Top-Right Zone (35%): Dynamic Micro-Board / Evidence Canvas -->
+        <section class="zone-card" id="evidenceCanvasZone" aria-label="动态微板书"></section>
 
-      <!-- Voice-First Bottom Dock (Single contextual helper strip, no spoilers) -->
-      <footer class="voice-dock">
-        <div class="voice-dock-main">
-          <select class="mode-select" id="voiceModeSelect" onchange="changeVoiceMode(this.value)" aria-label="收音模式">
-            <option value="auto">自动免提</option>
-            <option value="ptt">按键说话</option>
-          </select>
-
-          <div class="voice-capsule" id="voiceCapsule">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <span id="voiceStatusLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">默认全语音互动：老师提问后直接开口回答，或按 Space 说话/打断</span>
-              <span id="countdownText" style="font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:10.5px;color:var(--ink-tertiary);white-space:nowrap"></span>
-            </div>
-            <div class="countdown-track" id="countdownTrack">
-              <div class="countdown-fill" id="countdownFill"></div>
-            </div>
-          </div>
-
-          <button class="module-mgr-btn" id="thoughtHoldBtn" onclick="toggleThoughtHold()" style="display:none" title="暂缓自动提交，留出思考停顿时间">再想一下</button>
-          <button class="module-mgr-btn primary" id="dockPrimaryBtn" onclick="handleDockPrimaryAction()">开口回答</button>
-          <button class="module-mgr-btn" onclick="toggleTypeDrawer()" aria-label="切换文字输入">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="6" y1="13" x2="6.01" y2="13"/><line x1="18" y1="13" x2="18.01" y2="13"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-            <span>打字</span>
-          </button>
-        </div>
-
-        <div class="helper-strip">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <button class="socratic-chip" id="graduatedHintBtn" onclick="requestGraduatedHint()">阶梯线索 (1/3)</button>
-            <button class="socratic-chip" onclick="explainAnalogy()">换个类比</button>
-            <button class="socratic-chip" onclick="triggerPrereq()">补前置</button>
-            <button class="socratic-chip" onclick="startFeynman()">费曼复述</button>
-            <button class="socratic-chip" onclick="sendQuickClassroomUtterance('我没听懂，请换个说法')">没听懂</button>
-            <button class="socratic-chip" onclick="sendQuickClassroomUtterance('跳过这题')">跳过记错题</button>
-            <button class="socratic-chip" id="vadBargeInBtn" onclick="toggleVadBargeIn()" title="开启后老师说话时可直接开口自动打断（需麦克风回声消除）">免按键打断：关</button>
-          </div>
-          <span style="font-size:11px;color:var(--ink-tertiary)">Space 打断/发言 · 严禁点击代答过关</span>
-        </div>
-
-        <div class="clue-banner" id="clueBanner" style="display:none">
-          <span id="clueBannerText"></span>
-          <span class="badge blue">请自己开口/打字作答</span>
-        </div>
-
-        <div class="type-drawer" id="typeDrawer">
-          <input class="type-input" id="textAnswerInput" placeholder="兜底文字输入：说清因果前提与结果即可，回车提交（思考中途点「再想一下」不抢交）…" onkeydown="handleTextAnswerKeydown(event)" oninput="onDraftInputChange(this.value)" aria-label="文字回答输入框" />
-          <button class="module-mgr-btn primary" onclick="submitTextAnswer()">发送</button>
-        </div>
-      </footer>
+        <!-- Bottom-Right Zone (20%): Live Rubric & Correction Ledger -->
+        <section class="zone-card" id="liveRubricZone" aria-label="实时过关清单">
+          <div id="errorGeneBar" style="display:none"></div>
+        </section>
+      </div>
     </main>
   </div>
 
@@ -2234,50 +2403,6 @@
           { title: 'Cache Aside 读写主线', sections: ['删缓存 vs 更新缓存', '先改库再删缓存时序'], summary: '聚焦幂等删除与写多读少懒加载收益' },
           { title: '高并发防击穿与兜底', sections: ['缓存穿透与布隆过滤器', '逻辑过期与互斥锁'], summary: '防范热点 Key 失效瞬间的并发回源风暴' }
         ]
-      },
-      {
-        id: 'pack-cet6',
-        title: '六级外刊高阶词族与长难句',
-        category: '英语语言',
-        badge: '英语 · 外刊',
-        subtitle: 'scrutinize / mitigate / 倒装句逻辑支点',
-        chapters: [
-          { title: '核心监管与学术动词', sections: ['scrutinize 逐字审查辨析', 'mitigate 风险缓和搭配'], summary: '锁定词根方向与正式语域' },
-          { title: '外刊倒装与对比句法', sections: ['否定副词置首部分倒装', 'whereas 强对比句法骨架'], summary: '先抓主干逻辑再补修饰从句' }
-        ]
-      },
-      {
-        id: 'pack-calculus',
-        title: '高数 · 导数极值与拐点反例集',
-        category: '理科 · 数理化生',
-        badge: '理科 · 微积分',
-        subtitle: '驻点充要条件 + 数值差分验真',
-        chapters: [
-          { title: '一阶导数与极值判定', sections: ['f\'(x)=0 驻点非充分条件', '左右导数变号判定'], summary: '用 x³ 与 x³-3x 对比识别真假极值' },
-          { title: '临界模型与极限法', sections: ['斜面静摩擦平衡方程', '极限边界快速证伪'], summary: '先判状态再选公式' }
-        ]
-      },
-      {
-        id: 'pack-civil',
-        title: '民法典第 311 条善意取得精析',
-        category: '文科 · 政史地法',
-        badge: '法律 · 物权',
-        subtitle: '三要件核验 + 占有改定例外变式',
-        chapters: [
-          { title: '善意取得构成要件', sections: ['受让人善意与合理对价', '公示交付与交易安全'], summary: '动的安全与静的安全利益权衡' },
-          { title: '法考高频变式陷阱', sections: ['占有改定不发生善意取得', '遗失物两年追回规则'], summary: '改一个事实要件看结论翻转' }
-        ]
-      },
-      {
-        id: 'pack-music',
-        title: '流行和声色彩与 II-V-I 进行',
-        category: '音乐与乐理',
-        badge: '音乐 · 乐理',
-        subtitle: '半音数听感 + 属七三全音解决',
-        chapters: [
-          { title: '三和弦色彩听辨', sections: ['大三度(4半音) vs 小三度(3半音)', '大七和弦悬浮感'], summary: '用三音高低决定明暗表情' },
-          { title: '和声进行与视唱', sections: ['Dm7-G7-Cmaj7 张力解决', '88 BPM 换气视唱'], summary: '紧张到回家的呼吸感' }
-        ]
       }
     ];
 
@@ -2335,15 +2460,26 @@
             kw: []
           },
           {
-            tag: '提问 2/2',
+            tag: '提问 2/3',
             mode: 'ask',
             speech: '把刚才两步合起来：更新商铺数据时，正确操作顺序是什么？如果顺序反了会由谁把旧数据塞回缓存？',
-            board: ['终极复盘：双写标准动作顺序 + 并发脏读元凶'],
+            board: ['终极复盘：双写标准动作顺序 + 并发脏读元凶', '反例推演：T1 先删缓存 -> T2 读旧库回填 -> T1 写库提交'],
             highlight: [0],
-            emphasis: ['动作顺序'],
+            emphasis: ['动作顺序', '并发读'],
             kw: ['先改库', '再删缓存', '并发读'],
-            right: '非常漂亮！先改数据库、再删缓存，防止并发读回填旧值覆盖。这道错题今天彻底推进连对进度！',
+            right: '非常漂亮！先改数据库、再删缓存，防止并发读回填旧值覆盖。下面我们放到真实代码里检验！',
             wrong: '注意把「先后顺序」和「中间插进来的并发读请求」连成一句话说出来。'
+          },
+          {
+            tag: '实战验真 3/3',
+            mode: 'ask',
+            speech: '看 ShopServiceImpl.update：如果先改完 DB 66 再调 stringRedisTemplate.delete(key)，突然删缓存失败抛异常了，或者注释掉删缓存，查询会拿到旧值 80 还是新值 66？怎么用事务或重试兜底？',
+            board: ['ShopServiceImpl.update(Shop shop):', '  1. updateById(shop); // DB -> 66', '  2. stringRedisTemplate.delete(CACHE_SHOP_KEY + id);', '  ❓ 若第 2 步缺失或失败，queryById 会返回旧缓存 80 还是 66？'],
+            highlight: [2, 3],
+            emphasis: ['80', '旧缓存'],
+            kw: ['旧缓存', '删除缓存', '事务'],
+            right: '实战感拉满！未删缓存会直接命中旧值 80，且要配合 @Transactional 与异常重试/MQ 补偿确保最终一致。',
+            wrong: '先盯住 queryById 第一行：Redis 有值就直接返回，不会打 DB，所以先判断查到的是 80 还是 66？'
           }
         ],
         wrongQuestions: [
@@ -2405,207 +2541,6 @@
               { id: 'r4', title: '先改库再删缓存时序', state: 'review', dueAt: Date.now() + 86400 * 1000, reviewIntervalDays: 1, speech: '先改数据库再删缓存，把并发读回填旧值的窗口压到极小。', quiz: '为什么先删缓存再改库容易出现长期脏数据？', kw: ['并发读', '旧值覆盖'] }
             ]
           }
-        ]
-      },
-      {
-        id: 'english',
-        name: '英语 · 核心词根与外刊精读',
-        category: '英语语言',
-        modules: ['current', 'vocabTest', 'englishReading', 'knowledgeMap', 'questions', 'notes', 'article', 'files'],
-        analogy: '英语长难句就像一棵挂满彩灯的圣诞树：先抓主干（谁做了什么），再看挂在上面的定语和状语从句，千万别从第一个词逐字硬译。',
-        prereq: '词根拆解法：拉丁词根为骨（如 scrut=翻找检查），前缀定方向，后缀定词性。背一个词根等于同时掌握一串家族词。',
-        ownership: {
-          student: 'scrutinize 词义语域辨析与否定词置首倒装句主干切分',
-          tutor: '外刊双语长难句骨架拆解与词根图谱'
-        },
-        steps: [
-          { tag: '清错题', mode: 'speak', speech: '欢迎来到英语一对一精读课。上次你在阅读里把 scrutinize 和 browse 混为一谈了，今天我们先清掉这个词义差异，再拆经济学人倒装长难句。', board: ['今日主线：scrutinize 语域辨析 + 外刊倒装句拆解'], highlight: [0], emphasis: ['scrutinize'], kw: [] },
-          { tag: '词汇抽查', mode: 'ask', speech: '当外刊写到 Regulators scrutinized the merger，这里的 scrutinize 表达什么审查程度？能直接替换成随便浏览 browse 吗？', board: ['词汇辨析：scrutinize vs browse', '语境：Regulators scrutinized the tech merger.'], highlight: [0], emphasis: ['scrutinize'], kw: ['细致审查', '不能'], right: '完全正确！scrutinize 就是拿着放大镜逐字严格审查，绝不能用随便浏览替换。', wrong: '记住它的词源是翻找挑拣，思考两个维度：审查有多细？能否等价于随便浏览？' },
-          { tag: '长难句拆解', mode: 'ask', speech: '看这句倒装：Rarely do breakthroughs emerge in isolation。去掉否定副词倒装后，它的核心意思是什么？', board: ['长难句：Rarely do breakthroughs emerge in isolation.', '结构：否定副词 Rarely 置首 + 助动词 do 提前'], highlight: [1], emphasis: ['Rarely'], kw: ['极少孤立产生'] }
-        ],
-        wrongQuestions: [
-          {
-            id: 'wq-eng-1',
-            code: '生词 #E01',
-            question: '外刊句子 Regulators scrutinized the merger 中 scrutinize 与 browse 的核心区别是什么？',
-            criteria: '判分要点：scrutinize 指严格细致地逐字审查；browse 只是随便浏览。',
-            kw: ['细致审查'],
-            streak: 0,
-            intervalDays: 1,
-            dueAt: Date.now() - 2000 * 1000,
-            resolved: false,
-            dismissed: false,
-            linkedNodeId: 'e1',
-            options: []
-          }
-        ],
-        vocab: [
-          { word: 'scrutinize', phonetic: '/ˈskruːtənaɪz/', pos: 'v. 细致审查；挑刺检查', root: 'scruta (翻找检查) + -ize', example: 'Regulators scrutinized every clause of the cross-border acquisition.' },
-          { word: 'ubiquitous', phonetic: '/juːˈbɪkwɪtəs/', pos: 'adj. 无处不在的；普遍存在的', root: 'ubique (到处) + -ous', example: 'On-device voice tutors are becoming ubiquitous in daily learning.' },
-          { word: 'mitigate', phonetic: '/ˈmɪtɪɡeɪt/', pos: 'v. 缓和；减轻（风险或冲击）', root: 'mitis (温和) + -gate', example: 'Staggered TTL expiration mitigates the risk of cache avalanche.' }
-        ],
-        passage: [
-          { en: 'Rarely do transformative breakthroughs in artificial intelligence emerge in complete isolation; rather, they crystallize when rigorous theoretical scrutiny meets relentless engineering iteration.', zh: '人工智能领域的颠覆性突破极少在完全孤立的状态下诞生；相反，当严密的理论审视遇上不懈的工程迭代时，它们才会真正结晶。', note: 'Rarely 置于句首触发部分倒装（do breakthroughs emerge）。' },
-          { en: 'While passive reading creates a comforting illusion of competence, active vocal retrieval forces the learner to confront gaps in causal reasoning immediately.', zh: '虽然被动阅读会营造一种令人舒适的「学会幻觉」，但主动开口复述会迫使学习者立即直面因果推理中的漏洞。', note: 'While 引导让步状语从句，illusion of competence 指「能力幻觉/假性学会」。' }
-        ],
-        article: {
-          title: '为什么背了三遍单词表，进外刊阅读还是卡壳？',
-          badge: '外刊精读方法论',
-          intro: '孤立背中文释义只会留下「词表眼熟」，一旦进入长难句倒装或转折语境，大脑来不及完成二次翻译。',
-          sections: [
-            { heading: '词根定画面，逻辑支点定态度', body: '遇到 whereas / while / rarely 等信号词时，先判断句法对比方向，再把高频动词放进监管、科技等真实语域里记。' }
-          ],
-          takeaway: '先抓句子逻辑支点（倒装/对比），再把关键词放回双语语境里朗读输出。',
-          boundaryNote: '可在「单词检测」中开启遮挡释义自测，先口述再掀开核对。'
-        },
-        knowledgeBranches: [
-          { title: '外刊高频核心词族', nodes: [
-            { id: 'e1', title: 'scrutinize (细致审查)', state: 'review', dueAt: Date.now() - 1000, reviewIntervalDays: 1, speech: 'scrutinize 强调像监管审计一样逐字逐句挑刺检查。', quiz: 'scrutinize 能用来表示睡前随便刷手机吗？为什么？', kw: ['细致审查', '不能'] },
-            { id: 'e2', title: 'mitigate (缓和减轻)', state: 'unlearned', dueAt: null, reviewIntervalDays: 1, speech: 'mitigate 常搭配 risk、impact，表示减轻负面冲击。', quiz: 'mitigate 最常搭配哪类宾语？', kw: ['风险', '冲击'] }
-          ]},
-          { title: '外刊长难句语法骨架', nodes: [
-            { id: 'e3', title: '否定副词置首部分倒装', state: 'mastered', dueAt: Date.now() + 5 * 86400 * 1000, reviewIntervalDays: 5, speech: 'Rarely / Seldom / Never 放句首时，助动词要提到主语前面。', quiz: 'Rarely 放句首时语序会发生什么变化？', kw: ['部分倒装', '助动词提前'] }
-          ]}
-        ]
-      },
-      {
-        id: 'music',
-        name: '音乐 · 流行乐理与视唱练耳',
-        category: '音乐与乐理',
-        modules: ['current', 'musicTheory', 'songPractice', 'knowledgeMap', 'questions', 'notes', 'article', 'files'],
-        analogy: '大三和弦像晴天正午的阳光，小三和弦像阴雨天的微凉，而大七和弦就像傍晚咖啡馆里的暖黄灯光——决定色彩的就是三音和七音。',
-        prereq: '半音与全音：钢琴上相邻两个键（无论黑白）之间是 1 个半音；大三度包含 4 个半音，小三度包含 3 个半音。',
-        ownership: {
-          student: 'C 大三和弦与 Cm 小三和弦三音半音变化听辨及 88 BPM 换气跟唱',
-          tutor: 'WebAudio 十二平均律和弦合成器与节拍器引导'
-        },
-        steps: [
-          { tag: '清错题', mode: 'speak', speech: '今天我们把乐理和耳朵连起来。上次你分不清 C 大三和弦与 C 小三和弦的听感差别，我们先在键盘上听一听。', board: ['今日乐理：大三和弦 (4+3半音) vs 小三和弦 (3+4半音)', '大七和弦 (Maj7)：叠加大七度带来都市悬浮感'], highlight: [0], emphasis: ['大三和弦', '小三和弦'], kw: [] },
-          { tag: '听辨提问', mode: 'ask', speech: 'C 大三和弦是 Do-Mi-Sol。要把明亮色彩立刻变成忧郁的小三和弦，需要把哪一个音怎么调整？', board: ['C (C-E-G) -> Cm (C-bE-G)', '观察变化音位与半音跨度'], highlight: [0], emphasis: ['变化音位'], kw: ['三音', '降半音'], right: '耳朵很敏锐！决定大小调明暗色彩的灵魂就是把中间的三音 Mi 降半音！', wrong: '根音和五音都没动，想想中间第几个音往哪个方向移动了多少半音？' }
-        ],
-        wrongQuestions: [
-          {
-            id: 'wq-music-1',
-            code: '听辨 #M01',
-            question: '把 C 大三和弦变为 Cm 小三和弦时，是把第几个音升高还是降低半音？',
-            criteria: '判分要点：把中间的三音（Mi）降低半音（变成降Mi），使大三度缩为小三度。',
-            kw: ['三音', '降半音'],
-            streak: 0,
-            intervalDays: 1,
-            dueAt: Date.now() - 1000,
-            resolved: false,
-            dismissed: false,
-            linkedNodeId: 'm1',
-            options: []
-          }
-        ],
-        article: {
-          title: '为什么学乐理一定要「耳朵先于公式」',
-          badge: '音乐私教笔记',
-          intro: '很多人数了半天音程半音数，听到一首歌还是分不清大小调。真正的乐理是给耳朵已经听到的色彩起名字。',
-          sections: [
-            { heading: '把和弦当成有性格的人物', body: '大三和弦是开朗明亮的主角，小三和弦是温柔内敛的叙事者，属七和弦制造悬念推动回到主音。' }
-          ],
-          takeaway: '切到「乐理学习」弹一弹琴键与和弦，再切到「歌曲练习」打开节拍器跟唱。',
-          boundaryNote: '本页内置 WebAudio 泛音合成器，无需外接音源即可离线试听全部和弦。'
-        },
-        knowledgeBranches: [
-          { title: '和弦构成与色彩听辨', nodes: [
-            { id: 'm1', title: '大三和弦 vs 小三和弦', state: 'review', dueAt: Date.now() - 1000, reviewIntervalDays: 1, speech: '大三和弦是根音加4半音再加3半音，明亮稳定；小三和弦把三音降半音，色彩柔和忧郁。', quiz: '决定三和弦明暗色彩的是第几个音？怎么变？', kw: ['三音', '降半音'] },
-            { id: 'm2', title: '大七和弦 (Maj7) 爵士色彩', state: 'unlearned', dueAt: null, reviewIntervalDays: 1, speech: '在大三和弦上方叠加一个大七度音（如 C-E-G-B），会带来都市爵士的漂浮感。', quiz: 'Cmaj7 比普通 C 和弦多加了哪一个度数的音？', kw: ['大七度'] }
-          ]}
-        ]
-      },
-      {
-        id: 'science',
-        name: '理科 · 导数极值与力学建模',
-        category: '理科 · 数理化生',
-        modules: ['current', 'knowledgeMap', 'questions', 'notes', 'article', 'files'],
-        analogy: '导数为零只代表你走到了山路上一段水平的地方：它可能是山顶（极大值）、谷底（极小值），也可能是半山腰歇脚的水平平台（如 x³ 在 0 处的拐点）。',
-        prereq: '一阶导数几何意义：f\'(x) 表示函数图像在 x 处的切线斜率。f\'(x)>0 单调递增，f\'(x)<0 单调递减。',
-        ownership: {
-          student: 'f(x)=x³ 在 x=0 处驻点与极值点反例辨析及左右变号判定',
-          tutor: '有限差分数值计算沙盒与充要条件反例对比'
-        },
-        steps: [
-          { tag: '清错题', mode: 'ask', speech: '上次做导数大题，你看到 f\'(x0)=0 就直接写它是极值点。拿 f(x)=x³ 在 x=0 处来检验：它是极值点吗？要成为极值点还必须满足什么条件？', board: ['经典反例：f(x) = x³，f\'(x) = 3x²', '在 x=0 处 f\'(0)=0（切线水平）', '判别焦点：左右两侧导数符号如何变化？'], highlight: [2], emphasis: ['左右', '极值点'], kw: ['必要不充分', '左右变号'], right: '完全正确！导数为零只是必要不充分条件，必须左右两侧导数异号变号才是极值点！', wrong: '在 x=0 左右两侧 f\'(x)=3x² 都是正数没变号，先说明它是不是极值点，再补充要条件。' }
-        ],
-        wrongQuestions: [
-          {
-            id: 'wq-sci-1',
-            code: '错题 #S01',
-            question: '可导函数在某点导数为 0（f\'(x0)=0）是该点成为极值点的什么条件？判定的关键看什么？',
-            criteria: '判分要点：必要不充分条件；必须检验左右两侧一阶导数是否发生正负变号（反例 f(x)=x³）。',
-            kw: ['必要不充分', '左右变号'],
-            streak: 0,
-            intervalDays: 1,
-            dueAt: Date.now() - 1000,
-            resolved: false,
-            dismissed: false,
-            linkedNodeId: 's1',
-            options: []
-          }
-        ],
-        article: {
-          title: '理科高分的核心秘密：先定状态，再写方程',
-          badge: '数理思维方法论',
-          intro: '90% 的理科错题不是算错数，而是在前提条件还不满足时就机械套用了熟记的公式。',
-          sections: [
-            { heading: '数学找极端反例，物理做极限推演', body: '犹豫时把函数换成 y=x³，或把斜面倾角推到 0° 和 90°，把必要条件当充分条件的错误选项一秒钟就会自我暴露。' }
-          ],
-          takeaway: '每记一个定理，必须在导图节点和 R5 沙盒里绑定一个边界反例。',
-          boundaryNote: '可在上方点击「＋ 新建学科」创建物理、化学、生物等专题。'
-        },
-        knowledgeBranches: [
-          { title: '导数与函数单调性极值', nodes: [
-            { id: 's1', title: '极值点充要条件（导数变号）', state: 'review', dueAt: Date.now() - 1000, reviewIntervalDays: 1, speech: 'f\'(x0)=0 只是可导函数取极值的必要非充分条件，关键看左右导数是否变号。', quiz: '为什么 f(x)=x³ 在 x=0 处导数为 0 却不是极值点？', kw: ['左右变号', '必要不充分'] }
-          ]}
-        ]
-      },
-      {
-        id: 'law',
-        name: '文科 · 民法典善意取得与案例精析',
-        category: '文科 · 政史地法',
-        modules: ['current', 'knowledgeMap', 'questions', 'article', 'notes', 'files'],
-        analogy: '善意取得就像你在正规二手店按市场价买了一块表并戴回了家，结果店主其实是借朋友的表偷卖的。法律为了保护正常交易安全，让你合法拿到表的所有权，原主只能找偷卖的朋友赔钱。',
-        prereq: '无权处分：行为人没有所有权或处分权，却以自己名义把别人的东西卖给第三人。',
-        ownership: {
-          student: '《民法典》第 311 条善意取得三要件核验与占有改定变式推演',
-          tutor: '三段论要件检验台与交易安全利益平衡分析'
-        },
-        steps: [
-          { tag: '案例抽查', mode: 'ask', speech: '甲把名表借给乙戴，乙偷偷按市场价卖给不知情的丙并已经当场交付。甲能直接找丙要回手表吗？《民法典》第311条善意取得要满足哪三个条件？', board: ['《民法典》第311条 善意取得核心要件：', '1. 受让人受让时为善意', '2. 以合理的价格转让', '3. 动产已交付 / 不动产已登记'], highlight: [1, 2, 3], emphasis: ['善意', '合理价格', '已交付'], kw: ['不能要回', '善意', '合理价格', '已交付'], right: '法条要件背得非常扎实！丙受让时善意、价格合理、已完成交付，甲不能要回手表！', wrong: '试着同时回答两件事：甲能不能要回表？善意取得的哪三个要件保护了丙？' }
-        ],
-        wrongQuestions: [
-          {
-            id: 'wq-law-1',
-            code: '错题 #L01',
-            question: '无权处分人将借来的动产以合理市价卖给不知情的丙，但约定先由无权处分人替丙保管三天（占有改定），丙是否取得所有权？',
-            criteria: '判分要点：否。动产善意取得要求现实交付，占有改定未脱离原占有人控制，不发生善意取得效力。',
-            kw: ['占有改定', '未实际交付'],
-            streak: 0,
-            intervalDays: 1,
-            dueAt: Date.now() - 1000,
-            resolved: false,
-            dismissed: false,
-            linkedNodeId: 'l1',
-            options: []
-          }
-        ],
-        article: {
-          title: '人文社科与法学怎么学才不靠死记硬背？',
-          badge: '案例要件法',
-          intro: '无论是法条、历史还是地理原理，本质都是在特定前提边界下的多方利益平衡或因果链条。',
-          sections: [
-            { heading: '把抽象条文还原为三方关系图', body: '原所有权人代表财产归属的「静的安全」，不知情买受人代表市场流通的「动的安全」。缺了合理对价或现实交付，天平立刻反转。' }
-          ],
-          takeaway: '每次学完法条，在 R5 验真沙盒里拿「免费赠送」或「占有改定」改一个要件试试结论翻转。',
-          boundaryNote: '适用法律、历史、政治、地理等人文学科案例教学。'
-        },
-        knowledgeBranches: [
-          { title: '物权变动与善意取得制度', nodes: [
-            { id: 'l1', title: '《民法典》第311条三要件', state: 'review', dueAt: Date.now() - 1000, reviewIntervalDays: 1, speech: '受让人善意、合理价格转让、已完成交付或登记，三要件缺一不可。', quiz: '如果丙只花了100块钱买下价值5万的名表，还能构成善意取得吗？', kw: ['合理价格', '不能'] }
-          ]}
         ]
       }
     ];
@@ -2708,12 +2643,20 @@
       selectedNode: null,
       pendingNodeQuiz: null,
       pendingWrongQuiz: null,
-      voiceMode: 'auto', // 'auto' | 'ptt'
+      voiceMode: 'ptt', // 'ptt' (default Spacebar Push-to-Talk) | 'auto' (3.5s hands-free)
+      pttDownAt: 0,
+      tryFirstEnabled: false,
+      correctionCountToday: 0,
+      feynmanBlindMode: false,
+      r1BlindMode: false,
+      currentBoardAnchor: '',
+      rubricStatusByStep: {},
+      hadPriorMisconception: false,
       isSpeaking: false,
       isListening: false,
       isThinking: false,
       isHoldingThought: false,
-      silenceSecondsTotal: 2.4,
+      silenceSecondsTotal: 3.5,
       silenceSecondsRemaining: 0,
       silenceTimerId: null,
       draftBuffer: '',
@@ -2871,6 +2814,8 @@
     function persistProgress() {
       const progress = {
         errorGeneByCourse: state.errorGeneByCourse,
+        correctionCountToday: state.correctionCountToday,
+        tryFirstEnabled: state.tryFirstEnabled,
         dialogueByCourse: Object.fromEntries(
           Object.entries(state.dialogueByCourse).map(([k, arr]) => [k, (arr || []).slice(-30)])
         ),
@@ -2896,6 +2841,8 @@
       try {
         const parsed = JSON.parse(raw);
         if (parsed.errorGeneByCourse) state.errorGeneByCourse = parsed.errorGeneByCourse;
+        if (typeof parsed.correctionCountToday === 'number') state.correctionCountToday = Math.max(0, parsed.correctionCountToday);
+        if (typeof parsed.tryFirstEnabled === 'boolean') state.tryFirstEnabled = parsed.tryFirstEnabled;
         if (parsed.dialogueByCourse) state.dialogueByCourse = parsed.dialogueByCourse;
         if (parsed.notesByCourse) state.notesByCourse = parsed.notesByCourse;
         if (typeof parsed.stateSyncVersion === 'number') state.stateSyncVersion = parsed.stateSyncVersion;
@@ -3223,8 +3170,12 @@
         ? out.revealPlan
         : (Array.isArray(ba.revealPlan) && ba.revealPlan.length ? ba.revealPlan : lines.map((_, i) => i + 1));
 
+      const rawAnchor = String(out.boardAnchor || '').trim() || String(context.question || '').trim() || (lines[0] || '聚焦核心因果链');
+      const boardAnchor = rawAnchor.length > 28 ? rawAnchor.slice(0, 27) + '…' : rawAnchor;
+
       return Object.assign({}, out, {
         speech,
+        boardAnchor,
         mode,
         nextAction,
         accepted,
@@ -3406,8 +3357,10 @@
           `✓ 命中要点：${hitLabel}`,
           attempt === 1 && !context.hit_hint_rungs ? '🏅 归属认领：独立答对 (主线推进)' : '🧩 归属认领：脚手架辅助后打通'
         ];
+        const hadStruggle = attempt >= 2 || priorHits.length > 0 || Boolean(context.had_prior_misconception);
         return guardianValidateTurn({
           speech,
+          boardAnchor: String(context.question || curStep().speech || '').slice(0, 26),
           mode: 'ask',
           nextAction: 'advance',
           rStage: 'R6',
@@ -3416,10 +3369,45 @@
           missingConcepts: [],
           errorType: 'none',
           scaffoldLevel: 0,
+          r6Attribution: (attempt === 1 && !priorHits.length && !context.hit_hint_rungs) ? 'independent' : 'assisted',
+          correctionDelta: hadStruggle ? 1 : 0,
+          scaffoldedPass: false,
           confidence: 0.95,
           evidence: [`rule-match:${hitLabel}`],
           boardLines,
           boardAction: { lines: boardLines, revealIndex: boardLines.length, highlightLineIndexes: [1, 2], emphasisTerms: combinedMatched.slice(0, 3) },
+          modelUsed: 'offline-isomorphic'
+        }, context);
+      }
+
+      const useValve = Boolean(context.enable_safety_valve || context.three_tier);
+      if (useValve && attempt >= 3) {
+        const keySummary = (expected && expected.length ? expected.slice(0, 3).join('、') : focusHead);
+        const unlockSpeech = `连续卡壳 3 轮触发安全阀解锁：核心逻辑是抓住「${keySummary}」，保证因果顺序和边界约束成立。已记为辅助过关并排入 24h 后 R1 回炉，我们先往下推进。`;
+        const unlockBoard = [
+          `${course.name} · 3轮安全阀解锁 (scaffolded_pass)`,
+          `核心推导：${keySummary}`,
+          '已写入 Error Gene，24小时后进 R1 乱序清账'
+        ];
+        return guardianValidateTurn({
+          speech: unlockSpeech,
+          boardAnchor: String(context.question || curStep().speech || '').slice(0, 26),
+          mode: 'ask',
+          nextAction: 'advance',
+          rStage: 'R6',
+          accepted: true,
+          partialHits: combinedMatched,
+          missingConcepts: ev.missing,
+          errorType: ev.negated.length ? 'reversed_causality' : 'missing_premise',
+          scaffoldLevel: 3,
+          r6Attribution: 'scaffolded_pass',
+          scaffoldedPass: true,
+          correctionDelta: 0,
+          dueReviewHours: 24,
+          confidence: 0.85,
+          evidence: ['scaffold:attempt-3-unlock', 'state-machine:scaffolded_pass_unlock'],
+          boardLines: unlockBoard,
+          boardAction: { lines: unlockBoard, revealIndex: unlockBoard.length, highlightLineIndexes: [1], emphasisTerms: expected.slice(0, 3) },
           modelUsed: 'offline-isomorphic'
         }, context);
       }
@@ -3433,7 +3421,9 @@
           speech = `你已经抓住了「${hitText}」这一半，方向很准！顺着这步再追一层：结合「${focusHead}」，还有哪半层前提或代价没补全？`;
           boardLines = [`${course.name} · R4 顺势追问`, `✓ 已锁定：${hitText}`, `? 待补全：${ev.missing.length} 项缺失环节`];
         } else if (attempt === 2) {
-          speech = `保留你答对的「${hitText}」。我再给你搭个台阶：${pack.analogyHint}，剩下的那半句约束条件会怎么变化？`;
+          speech = useValve
+            ? `连续第 2 轮，保留你答对的「${hitText}」，改做二选一辨析：漏掉那半层限制是为了防极端边界出错，还是单纯省事？选一项并挑出另一项错在哪。`
+            : `保留你答对的「${hitText}」。我再给你搭个台阶：${pack.analogyHint}，剩下的那半句约束条件会怎么变化？`;
           boardLines = [`${course.name} · R4 二阶脚手架`, `✓ 已锁定：${hitText}`, `切入维度：${focusHead}`];
         } else {
           // Attempt 3+: non-spoiler binary verification!
@@ -3477,10 +3467,15 @@
           boardLines = [`${course.name} · 引导追问`, `考察维度：${pack.boardStyle}`];
         }
       } else if (attempt === 2) {
-        speech = hasNeg
-          ? `我给你拉正一下方向：刚才提到的节点在这里不是被排除在外，而是决定后续结果的关键链条。围绕前置条件再重说一遍？`
-          : `我给你搭个生活类比台阶：${course.analogy || pack.analogyHint}。带着这个画面讲讲它的前提和后果？`;
-        boardLines = [`${course.name} · 二阶类比引导`, `类比抓手：${pack.boardStyle}`];
+        if (useValve) {
+          speech = `连续卡壳 2 轮，改做二选一挑错：关于「${focusHead}」，A) 并发交错直接覆盖会留脏数据；B) 操作顺序颠倒不影响最终一致。你选哪个？顺便挑出错误选项错在哪。`;
+          boardLines = [`${course.name} · 2轮安全阀降级（二选一挑错）`, 'A) 并发交错可能留脏数据  vs  B) 顺序无影响'];
+        } else {
+          speech = hasNeg
+            ? `我给你拉正一下方向：刚才提到的节点在这里不是被排除在外，而是决定后续结果的关键链条。围绕前置条件再重说一遍？`
+            : `我给你搭个生活类比台阶：${course.analogy || pack.analogyHint}。带着这个画面讲讲它的前提和后果？`;
+          boardLines = [`${course.name} · 二阶类比引导`, `类比抓手：${pack.boardStyle}`];
+        }
       } else {
         // Attempt >= 3: Binary choice verification without leaking answer!
         speech = `这题卡住很正常，我们不背结论，改做二选一验真：A 保留「${focusHead}」约束，机制安全成立；B 拿掉约束也能照样成立。你选 A 还是 B，理由是什么？`;
@@ -3970,12 +3965,15 @@
         recent_missing_concepts: state.recentMissingConcepts.slice(),
         hit_hint_rungs: state.hitHintRungs,
         error_gene: state.errorGeneByCourse[course.id] || {},
+        try_first: Boolean(state.tryFirstEnabled),
+        enable_safety_valve: true,
+        had_prior_misconception: Boolean(state.hadPriorMisconception),
         stream: true,
         ...getByokGatewayPayloadFields()
       };
     }
 
-    async function fetchLessonTurnWithSSE(context, onDelta) {
+    async function fetchLessonTurnWithSSE(context, onDelta, onStatus) {
       if (state.activeTurnAbortController) {
         try { state.activeTurnAbortController.abort(); } catch (_) {}
       }
@@ -4012,7 +4010,12 @@
                   buffer = buffer.slice(idx + match[0].length);
                   const frame = parseSSEFrameText(block);
                   if (!frame.data) continue;
-                  if (frame.event === 'delta') {
+                  if (frame.event === 'status') {
+                    try {
+                      const stObj = JSON.parse(frame.data);
+                      if (onStatus) onStatus(stObj);
+                    } catch (_) {}
+                  } else if (frame.event === 'delta') {
                     try {
                       const obj = JSON.parse(frame.data);
                       const chunk = obj.delta || obj.text || obj.content || '';
@@ -5170,8 +5173,8 @@
       clearSilenceTimer();
       if (state.voiceMode !== 'auto' || !state.isListening || state.isHoldingThought) return;
       const trimmed = String(draftText || '').trim();
-      const endsWithConnector = /(因为|所以|但是|不过|如果|就是|我觉得|我认为|而且|然后)$/.test(trimmed);
-      state.silenceSecondsTotal = endsWithConnector ? 3.4 : 2.4;
+      const endsWithConnector = /(因为|所以|但是|不过|如果|就是|就是说|我觉得|我认为|而且|然后|嗯)$/.test(trimmed);
+      state.silenceSecondsTotal = endsWithConnector ? 6.0 : 3.5;
       state.silenceSecondsRemaining = state.silenceSecondsTotal;
       renderCountdownUI();
 
@@ -5767,12 +5770,30 @@
       }
     }
 
+    function toggleTryFirstMode() {
+      state.tryFirstEnabled = !state.tryFirstEnabled;
+      persistProgress();
+      renderTryFirstBadge();
+      showToast(state.tryFirstEnabled ? '已开启 Try-First：跳过讲解直接盲试开考' : '已切换回常规 R1–R7 引导');
+    }
+
+    function renderTryFirstBadge() {
+      const btn = document.getElementById('tryFirstBtn');
+      const lbl = document.getElementById('tryFirstStateLabel');
+      const cntEl = document.getElementById('correctionCountValue');
+      if (btn) btn.classList.toggle('active', Boolean(state.tryFirstEnabled));
+      if (lbl) lbl.textContent = state.tryFirstEnabled ? '开' : '关';
+      if (cntEl) cntEl.textContent = String(state.correctionCountToday || 0);
+    }
+
     function startCourseFromSelection() {
       const c = curCourse();
       state.started = true;
       state.attemptCount = 0;
       state.recentPartialHits = [];
       state.recentMissingConcepts = [];
+      state.r1BlindMode = false;
+      state.feynmanBlindMode = false;
       if (state.startFromBeginning) {
         state.stepIdx = 0;
       } else {
@@ -5785,6 +5806,21 @@
         flat += state.selectedSectionIdx;
         state.stepIdx = Math.min(Math.max(0, flat), Math.max(0, c.steps.length - 1));
       }
+      if (state.tryFirstEnabled) {
+        const firstAsk = c.steps.findIndex((st, idx) => idx >= state.stepIdx && Array.isArray(st.kw) && st.kw.length > 0);
+        if (firstAsk >= 0) state.stepIdx = firstAsk;
+        switchTab('current');
+        const askStep = curStep();
+        state.awaiting = true;
+        state.currentBoardAnchor = (askStep.speech || '').slice(0, 26);
+        publishBoard(askStep.board || ['⚡ Try-First 直接开考', '先盲答暴露盲区，再按卡点补齐'], { revealIndex: 1, highlight: [0] });
+        recordDialogue('tutor', askStep.speech);
+        renderWorkspace();
+        speakText(askStep.speech, () => {
+          if (state.awaiting && state.voiceMode === 'auto') startBrowserSpeechRecognition();
+        });
+        return;
+      }
       switchTab('current');
       runLessonModeTurn('explain');
     }
@@ -5792,6 +5828,8 @@
     function nextStep() {
       stopSpeech();
       stopListening(false);
+      state.r1BlindMode = false;
+      state.feynmanBlindMode = false;
       const prevTag = curStep().tag;
       if (state.stepIdx + 1 >= curCourse().steps.length) {
         finishLesson();
@@ -5802,6 +5840,19 @@
       state.recentPartialHits = [];
       state.recentMissingConcepts = [];
       updateBottomDock();
+      if (state.tryFirstEnabled && Array.isArray(curStep().kw) && curStep().kw.length > 0) {
+        const askStep = curStep();
+        state.started = true;
+        state.awaiting = true;
+        state.currentBoardAnchor = (askStep.speech || '').slice(0, 26);
+        publishBoard(askStep.board || [], { revealIndex: 1, highlight: [0] });
+        recordDialogue('tutor', askStep.speech);
+        renderWorkspace();
+        speakText(askStep.speech, () => {
+          if (state.awaiting && state.voiceMode === 'auto') startBrowserSpeechRecognition();
+        });
+        return;
+      }
       runLessonModeTurn('transition', prevTag);
     }
 
@@ -5923,18 +5974,27 @@
 
       try {
         let streamedOnce = false;
-        const turn = await fetchLessonTurnWithSSE(context, (chunk, fullSoFar) => {
-          state.isThinking = false;
-          if (!streamedOnce) {
-            streamedOnce = true;
-            publishBoard(turnPreviewBoard(step), { revealIndex: 1, scheduleReveal: false });
-          } else {
-            advanceBoardRevealAlongPlan();
+        const turn = await fetchLessonTurnWithSSE(
+          context,
+          (chunk, fullSoFar) => {
+            state.isThinking = false;
+            if (!streamedOnce) {
+              streamedOnce = true;
+              publishBoard(turnPreviewBoard(step), { revealIndex: 1, scheduleReveal: false });
+            } else {
+              advanceBoardRevealAlongPlan();
+            }
+            updateStageState('speaking', '老师实时点评中…', fullSoFar);
+          },
+          (stObj) => {
+            const msg = (stObj && stObj.message) || '正在核对语义要件…';
+            updateStageState('thinking', msg, msg);
+            renderDockButtons();
           }
-          updateStageState('speaking', '老师实时点评中…', fullSoFar);
-        });
+        );
 
         state.isThinking = false;
+        state.feynmanBlindMode = false;
         if (turn.errorGeneLabels) Object.assign(state.errorGeneLabels, turn.errorGeneLabels);
 
         // Update error gene histogram
@@ -5944,15 +6004,42 @@
           renderErrorGeneBar();
         }
 
-        // Cross-turn R4 partial tracking
+        // Cross-turn R4 partial tracking & Live Rubric status tracking
         state.recentPartialHits = Array.isArray(turn.partialHits) ? turn.partialHits : [];
         state.recentMissingConcepts = Array.isArray(turn.missingConcepts) ? turn.missingConcepts : [];
+        state.currentBoardAnchor = turn.boardAnchor || activeQuestion;
+        state.hadPriorMisconception = Boolean(!turn.accepted && turn.errorType && turn.errorType !== 'none');
+
+        const rubricMap = Object.assign({}, state.rubricStatusByStep[qKey] || {});
+        const hasFlaw = Boolean(turn.scaffoldedPass || (turn.errorType && ['reversed_causality', 'causal_reversal', 'negation_slip', 'concept_confusion'].includes(turn.errorType)));
+        for (const kw of expectedKw) {
+          const hit = state.recentPartialHits.some(h => h.includes(kw) || kw.includes(h));
+          if (turn.scaffoldedPass) {
+            rubricMap[kw] = hit ? 'assisted' : 'flaw';
+          } else if (hit) {
+            rubricMap[kw] = (state.attemptCount === 1 && !state.hitHintRungs && turn.r6Attribution !== 'assisted') ? 'independent' : 'assisted';
+          } else if (hasFlaw) {
+            rubricMap[kw] = 'flaw';
+          } else if (!rubricMap[kw]) {
+            rubricMap[kw] = 'unhit';
+          }
+        }
+        state.rubricStatusByStep[qKey] = rubricMap;
+
+        const corrDelta = Number(turn.correctionDelta || 0);
+        if (corrDelta > 0) {
+          state.correctionCountToday += corrDelta;
+          renderTryFirstBadge();
+        }
 
         state.sessionGradedTurns += 1;
         if (turn.accepted) state.sessionCorrectTurns += 1;
 
         state.lastTurnFeedback = {
           accepted: Boolean(turn.accepted),
+          scaffoldedPass: Boolean(turn.scaffoldedPass),
+          r6Attribution: turn.r6Attribution || '',
+          correctionDelta: corrDelta,
           partialHits: state.recentPartialHits,
           missingConcepts: state.recentMissingConcepts,
           errorType: turn.errorType || 'none',
@@ -5969,16 +6056,26 @@
           highlight: ba.highlightLineIndexes || [],
           strike: ba.strikeLineIndexes || [],
           emphasis: ba.emphasisTerms || [],
-          snapshotTitle: `${step.tag} · 第${state.attemptCount}轮`,
+          snapshotTitle: `${state.r1BlindMode ? 'R1 盲抽' : step.tag} · 第${state.attemptCount}轮`,
           scheduleReveal: true
         });
         recordDialogue('tutor', turn.speech);
 
         const isSkip = detectClassroomIntent(cleaned, expectedKw) === 'skip';
-        if (turn.accepted) {
+        if (turn.scaffoldedPass) {
+          enqueueWrongQuestionFromMiss(activeQuestion, expectedKw, '3轮安全阀辅助过关(scaffolded_pass)');
+          const latestWq = (c.wrongQuestions || []).find(w => !w.dismissed && w.question === activeQuestion);
+          if (latestWq) latestWq.dueAt = Date.now() + 24 * 3600 * 1000;
+          state.attemptCount = 0;
+          state.recentPartialHits = [];
+          state.recentMissingConcepts = [];
+          clearGraduatedClues();
+          showToast('触发3轮安全阀辅助过关 · 已排入 24h R1 清旧账');
+        } else if (turn.accepted) {
           if (state.pendingWrongQuiz) {
             applySpacedRepetitionReview(state.pendingWrongQuiz, true);
             state.pendingWrongQuiz = null;
+            state.r1BlindMode = false;
           }
           if (state.pendingNodeQuiz) {
             state.pendingNodeQuiz.state = 'mastered';
@@ -5994,6 +6091,7 @@
           if (state.pendingWrongQuiz && isSkip) {
             applySpacedRepetitionReview(state.pendingWrongQuiz, false);
             state.pendingWrongQuiz = null;
+            state.r1BlindMode = false;
           } else if (!state.pendingWrongQuiz) {
             enqueueWrongQuestionFromMiss(activeQuestion, expectedKw, isSkip ? '课堂跳过记入错题' : '3轮仍卡壳入队回访');
           }
@@ -6094,35 +6192,62 @@
       stopObsidianWebGraph();
       const c = curCourse();
       const s = curStep();
-      document.getElementById('stepTag').textContent = s.tag || '课堂';
-      document.getElementById('stepCounter').textContent = `${String(state.stepIdx + 1).padStart(2, '0')} / ${String(Math.max(1, c.steps.length)).padStart(2, '0')}`;
-      document.getElementById('progressFill').style.width = `${((state.stepIdx + 1) / Math.max(1, c.steps.length)) * 100}%`;
-      document.getElementById('prevStepBtn').disabled = state.stepIdx <= 0;
-      document.getElementById('nextStepBtn').disabled = false;
+      const tagEl = document.getElementById('stepTag');
+      if (tagEl) tagEl.textContent = state.r1BlindMode ? 'R1 盲抽' : (s.tag || '课堂');
+      const cntEl = document.getElementById('stepCounter');
+      if (cntEl) cntEl.textContent = `${String(state.stepIdx + 1).padStart(2, '0')} / ${String(Math.max(1, c.steps.length)).padStart(2, '0')}`;
+      const fillEl = document.getElementById('progressFill');
+      if (fillEl) fillEl.style.width = `${((state.stepIdx + 1) / Math.max(1, c.steps.length)) * 100}%`;
+      const prevBtn = document.getElementById('prevStepBtn');
+      if (prevBtn) prevBtn.disabled = state.stepIdx <= 0;
+      const nextBtn = document.getElementById('nextStepBtn');
+      if (nextBtn) nextBtn.disabled = false;
+
+      renderTryFirstBadge();
 
       const box = document.getElementById('panelContainer');
-      if (state.activeTab === 'current') {
-        box.innerHTML = renderCurrentTabHtml(c, s);
-      } else if (state.activeTab === 'knowledgeMap') {
-        box.innerHTML = renderKnowledgeMapHtml(c);
-      } else if (state.activeTab === 'questions') {
-        box.innerHTML = renderWrongQuestionsHtml(c);
-      } else if (state.activeTab === 'vocabTest') {
-        box.innerHTML = renderVocabTestHtml(c);
-      } else if (state.activeTab === 'englishReading') {
-        box.innerHTML = renderEnglishReadingHtml(c);
-      } else if (state.activeTab === 'musicTheory') {
-        box.innerHTML = renderMusicTheoryHtml();
-      } else if (state.activeTab === 'songPractice') {
-        box.innerHTML = renderSongPracticeHtml();
-      } else if (state.activeTab === 'notes') {
-        box.innerHTML = renderNotesWorkspaceHtml(c);
-      } else if (state.activeTab === 'article') {
-        box.innerHTML = renderArticleHtml(c);
-      } else if (state.activeTab === 'files') {
-        box.innerHTML = renderFilesWorkspaceHtml(c);
-      }
+      if (box) box.innerHTML = renderCurrentTabHtml(c, s);
+
+      const evZone = document.getElementById('evidenceCanvasZone');
+      if (evZone) evZone.innerHTML = renderEvidenceCanvasHtml(c, s);
+
+      const rubricZone = document.getElementById('liveRubricZone');
+      if (rubricZone) rubricZone.innerHTML = renderLiveRubricHtml(c, s);
+
+      renderErrorGeneBar();
       bindWorkspaceDynamicEvents();
+    }
+
+    function startR1BlindShuffle() {
+      const c = curCourse();
+      const pool = (c.wrongQuestions || []).filter(w => !w.dismissed && !w.resolved);
+      const due = pool.filter(w => !w.dueAt || w.dueAt <= Date.now());
+      const candidates = (due.length ? due : pool).slice();
+      if (!candidates.length) {
+        showToast('当前没有待清错题，先在主线练习暴露盲区吧');
+        return;
+      }
+      for (let i = candidates.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+      }
+      const picked = candidates[0];
+      state.started = true;
+      state.awaiting = true;
+      state.attemptCount = 0;
+      state.recentPartialHits = [];
+      state.recentMissingConcepts = [];
+      state.pendingNodeQuiz = null;
+      state.pendingWrongQuiz = picked;
+      state.r1BlindMode = true;
+      state.feynmanBlindMode = false;
+      state.currentBoardAnchor = (picked.question || '').slice(0, 26);
+      clearGraduatedClues();
+      publishBoard(['🎲 R1 乱序盲抽（已隐藏原章节来源）', '请脱离目录上下文，直接说出核心因果链'], { revealIndex: 2, highlight: [0] });
+      const speech = `R1 乱序盲抽：${picked.question}`;
+      recordDialogue('tutor', speech);
+      renderWorkspace();
+      speakText(speech, () => { if (state.voiceMode === 'auto') startBrowserSpeechRecognition(); });
     }
 
     function renderHighlightedLineText(line) {
@@ -6141,10 +6266,13 @@
       let fbHtml = '';
       if (fb) {
         const cls = fb.accepted ? 'ok' : (fb.partialHits.length ? 'partial' : 'miss');
-        const label = fb.accepted ? '因果核对通过' : (fb.partialHits.length ? 'R4 半对 · 顺势追问' : '引导再推一步');
+        const label = fb.scaffoldedPass
+          ? '3轮安全阀解锁 · 辅助过关 (24h R1)'
+          : (fb.accepted ? '因果核对通过' : (fb.partialHits.length ? 'R4 半对 · 顺势追问' : '引导再推一步'));
         const errTag = fb.errorType && fb.errorType !== 'none'
           ? `<span class="badge amber">${escapeHtml(state.errorGeneLabels[fb.errorType] || fb.errorType)}</span>` : '';
         const repTag = fb.replaced ? `<span class="badge purple">Guardian 修正</span>` : '';
+        const corrTag = fb.correctionDelta > 0 ? `<span class="badge">纠偏 +${fb.correctionDelta}</span>` : '';
         const partialTag = fb.partialHits.length ? `<span>已命中：${escapeHtml(fb.partialHits.join('、'))}</span>` : '';
         const missTag = fb.missingConcepts.length ? `<span>待补 ${fb.missingConcepts.length} 项核心概念</span>` : '';
         fbHtml = `
@@ -6152,7 +6280,7 @@
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <strong>${label}</strong>
               <span class="badge blue">${escapeHtml(fb.rStage)} · 第${fb.attempt}轮</span>
-              ${errTag}${repTag}
+              ${corrTag}${errTag}${repTag}
               <span style="margin-left:auto;font-size:10.5px;color:var(--ink-tertiary)">${escapeHtml(fb.modelUsed)}</span>
             </div>
             ${(partialTag || missTag) ? `<div style="display:flex;gap:12px;font-size:11.5px">${partialTag}${missTag}</div>` : ''}
@@ -6164,15 +6292,15 @@
       if (state.lastRecapSummary) {
         const r = state.lastRecapSummary;
         recapHtml = `
-          <div class="card accent" style="margin-bottom:4px">
+          <div class="card accent" style="margin-bottom:4px;padding:14px 16px">
             <div class="card-head">
               <span class="card-label">R7 结课复盘诊断 · ${escapeHtml(c.name)}</span>
-              <span class="badge">掌握 ${r.mastered}/${r.total} · 本课答对 ${r.correct}/${r.graded}</span>
+              <span class="badge">纠偏 ${state.correctionCountToday} 次 · 答对 ${r.correct}/${r.graded}</span>
             </div>
-            <p style="font-size:13.5px;line-height:1.65;margin:0 0 10px">${escapeHtml(r.speech)}</p>
+            <p style="font-size:13px;line-height:1.6;margin:0 0 8px">${escapeHtml(r.speech)}</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="module-mgr-btn primary" onclick="exportReport()">导出 .md 复盘战报</button>
-              <button class="module-mgr-btn" onclick="switchTab('questions')">去清错题 (${r.dueWrongs})</button>
+              <button class="module-mgr-btn" onclick="startR1BlindShuffle()">R1 乱序清错题 (${r.dueWrongs})</button>
               <button class="module-mgr-btn" onclick="startCourseFromSelection()">再学一轮</button>
             </div>
           </div>
@@ -6180,52 +6308,13 @@
       }
 
       const activeQuizPrompt = state.pendingWrongQuiz
-        ? `<div class="callout" style="background:var(--amber-soft);border-color:rgba(154,77,9,0.26);margin-bottom:10px"><span><strong>${escapeHtml(state.pendingWrongQuiz.code)} 专项重清：</strong>${escapeHtml(state.pendingWrongQuiz.question)}</span><button class="icon-btn" style="margin-left:auto" onclick="cancelActiveQuiz()">返回主线</button></div>`
-        : (state.pendingNodeQuiz ? `<div class="callout" style="background:var(--purple-soft);border-color:rgba(109,40,217,0.24);margin-bottom:10px"><span><strong>节点抽查 · ${escapeHtml(state.pendingNodeQuiz.title)}：</strong>${escapeHtml(state.pendingNodeQuiz.quiz)}</span><button class="icon-btn" style="margin-left:auto" onclick="cancelActiveQuiz()">返回主线</button></div>` : '');
-
-      const recs = suggestedPredictionsForCourse(c, s);
-      const sb = state.lastSandboxResult;
-      const sandboxBodyHtml = state.sandboxExpanded ? `
-        <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
-          <div class="sandbox-pred-row">
-            <input class="type-input" id="sandboxInput" value="${escapeHtml(state.sandboxPredictionInput)}" placeholder="输入你对因果结果或边界反例的预测…" oninput="state.sandboxPredictionInput=this.value" onkeydown="if(event.key==='Enter')runSandboxFromInput()" />
-            <button class="module-mgr-btn primary" onclick="runSandboxFromInput()">运行验真</button>
-          </div>
-          <div class="sandbox-chips">
-            ${recs.map((p, idx) => `<button class="sandbox-chip" data-pred-idx="${idx}">预测：${escapeHtml(p)}</button>`).join('')}
-          </div>
-          ${sb ? `
-            <div style="padding:10px;border-radius:8px;background:var(--surface-solid);border:1px solid var(--line)">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-                <strong style="font-size:12px">${sb.matched ? '预测与推演轨迹吻合' : '推演轨迹提示偏差'}</strong>
-                <button class="icon-btn" onclick="speakText(state.lastSandboxResult.speech)">听老师解说</button>
-              </div>
-              <div class="board-box" style="font-size:11.5px">${escapeHtml(sb.traceLines.join('\n'))}</div>
-            </div>
-          ` : ''}
-        </div>
-      ` : '';
-
-      const sandboxHtml = `
-        <div class="sandbox-card ${state.sandboxExpanded ? 'open' : ''}">
-          <button class="sandbox-head-btn" onclick="toggleSandboxExpanded()">
-            <span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap">
-              <span class="card-label" style="color:var(--ink)">R5 先预测再验真</span>
-              <span style="font-size:11px;color:var(--ink-tertiary)">${state.sandboxExpanded ? '▾' : '▸'}</span>
-            </span>
-            <span style="font-size:11px;color:${sb ? (sb.matched ? 'var(--accent)' : 'var(--amber)') : 'var(--ink-tertiary)'}">
-              ${sb ? (sb.matched ? '预测吻合' : '存在偏差') : (state.sandboxExpanded ? '收起' : '点击展开猜想推演')}
-            </span>
-          </button>
-          ${sandboxBodyHtml}
-        </div>
-      `;
+        ? `<div class="callout" style="background:var(--amber-soft);border-color:rgba(154,77,9,0.26);margin-bottom:8px"><span><strong>${state.r1BlindMode ? 'R1 乱序盲抽（章节已隐藏）' : escapeHtml(state.pendingWrongQuiz.code) + ' 专项重清'}：</strong>${escapeHtml(state.pendingWrongQuiz.question)}</span><button class="icon-btn" style="margin-left:auto" onclick="cancelActiveQuiz()">返回主线</button></div>`
+        : (state.pendingNodeQuiz ? `<div class="callout" style="background:var(--purple-soft);border-color:rgba(109,40,217,0.24);margin-bottom:8px"><span><strong>节点抽查 · ${escapeHtml(state.pendingNodeQuiz.title)}：</strong>${escapeHtml(state.pendingNodeQuiz.quiz)}</span><button class="icon-btn" style="margin-left:auto" onclick="cancelActiveQuiz()">返回主线</button></div>` : '');
 
       const dlgHtml = dlg.length ? `
-        <div class="dialogue-list">
+        <div class="dialogue-list" style="max-height:240px">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <span class="card-label">课堂对话 · 近 ${Math.min(10, dlg.length)} 轮</span>
-            <button class="icon-btn" onclick="exportReport()">导出 .md</button>
+            <span class="card-label">苏格拉底对话流 · 近 ${Math.min(10, dlg.length)} 轮</span>
           </div>
           ${dlg.slice(-10).map((entry, idx) => `
             <div class="dlg-row ${entry.role === 'student' ? 'student' : ''}">
@@ -6237,9 +6326,29 @@
         </div>
       ` : '';
 
+      const stageTitle = state.r1BlindMode ? 'R1 乱序盲抽（来源已隐藏）' : `当前环节 · ${s.tag || '课堂'}`;
+      const mainPromptText = state.pendingWrongQuiz ? state.pendingWrongQuiz.question : (state.pendingNodeQuiz ? state.pendingNodeQuiz.quiz : s.speech);
+
+      return `
+        ${recapHtml}
+        <div class="card accent" style="padding:14px 16px">
+          <div class="card-head">
+            <span class="card-label">${escapeHtml(stageTitle)}</span>
+            <span class="badge ${state.awaiting ? 'amber' : ''}">${state.isThinking ? '正在核对…' : (state.awaiting ? '等你开口或打字' : '老师引导中')}</span>
+          </div>
+          ${activeQuizPrompt}
+          ${fbHtml}
+          <p class="prompt-title" id="stageSpeechText" style="font-size:16px;line-height:1.65;margin:2px 0 6px">${escapeHtml(mainPromptText)}</p>
+          ${dlgHtml}
+        </div>
+      `;
+    }
+
+    function renderEvidenceCanvasHtml(c, s) {
       const boardLines = state.currentBoardLines.length ? state.currentBoardLines.slice() : (s.board || []);
       const visibleCount = state.currentBoardLines.length ? state.boardRevealCount : boardLines.length;
       const hiddenCount = Math.max(0, boardLines.length - visibleCount);
+      const anchorText = state.currentBoardAnchor || (state.pendingWrongQuiz ? state.pendingWrongQuiz.question : s.speech) || '聚焦核心因果链';
 
       const boardBodyHtml = state.showBoardHistory
         ? (state.boardSnapshots.length
@@ -6262,38 +6371,105 @@
             `;
           }).join('') + (hiddenCount > 0 ? `<div style="font-size:11px;color:var(--ink-tertiary);padding:4px 28px">老师正在边讲边写（还有 ${hiddenCount} 行待揭示）…</div>` : '');
 
-      return `
-        ${recapHtml}
-        <div class="classroom-flow">
-          <div class="card accent">
-            <div class="card-head">
-              <span class="card-label">当前环节 · ${escapeHtml(s.tag)}</span>
-              <span class="badge ${state.awaiting ? 'amber' : ''}">${state.isThinking ? '推敲中…' : (state.awaiting ? '等你开口或输入' : '老师精讲中')}</span>
-            </div>
-            ${activeQuizPrompt}
-            ${fbHtml}
-            <p class="prompt-title" id="stageSpeechText">${escapeHtml(s.speech)}</p>
-            ${dlgHtml}
+      const recs = suggestedPredictionsForCourse(c, s);
+      const sb = state.lastSandboxResult;
+      const sandboxBodyHtml = state.sandboxExpanded ? `
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+          <div class="sandbox-pred-row">
+            <input class="type-input" id="sandboxInput" value="${escapeHtml(state.sandboxPredictionInput)}" placeholder="输入对并发时序或反例的预测…" oninput="state.sandboxPredictionInput=this.value" onkeydown="if(event.key==='Enter')runSandboxFromInput()" />
+            <button class="module-mgr-btn primary" onclick="runSandboxFromInput()">运行验真</button>
           </div>
-
-          <div class="chalkboard-card">
-            <div class="chalkboard-head ${state.boardCollapsed ? 'collapsed' : ''}">
-              <span style="display:inline-flex;align-items:center;gap:7px">
-                <span style="font-size:12px;font-weight:600;color:var(--ink-secondary)">实时演草板书</span>
-                <span style="font-size:11px;font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-tertiary)">${visibleCount}/${boardLines.length}</span>
-                ${hiddenCount > 0 ? `<span class="badge blue" style="font-size:10px;padding:1px 6px">待写 ${hiddenCount} 行</span>` : ''}
-              </span>
-              <div style="display:flex;gap:6px;align-items:center">
-                ${!state.boardCollapsed && !state.showBoardHistory && boardLines.length ? `<span style="font-size:10.5px;color:var(--ink-tertiary)">点行可反问</span>` : ''}
-                ${hiddenCount > 0 ? `<button class="icon-btn" style="height:22px;font-size:10.5px" onclick="revealEntireBoard()">全部展开</button>` : ''}
-                <button class="icon-btn" style="height:22px;font-size:10.5px" onclick="toggleBoardHistory()">${state.showBoardHistory ? '返回实时' : `历史(${state.boardSnapshots.length})`}</button>
-                <button class="icon-btn" style="height:22px;font-size:10.5px" onclick="toggleBoardCollapsed()">${state.boardCollapsed ? '展开' : '收起'}</button>
+          <div class="sandbox-chips">
+            ${recs.map((p, idx) => `<button class="sandbox-chip" data-pred-idx="${idx}">预测：${escapeHtml(p)}</button>`).join('')}
+          </div>
+          ${sb ? `
+            <div style="padding:8px 10px;border-radius:8px;background:var(--surface-solid);border:1px solid var(--line)">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                <strong style="font-size:12px">${sb.matched ? '预测与推演轨迹吻合' : '推演轨迹提示偏差'}</strong>
+                <button class="icon-btn" onclick="speakText(state.lastSandboxResult.speech)">听解说</button>
               </div>
+              <div class="board-box" style="font-size:11.5px">${escapeHtml(sb.traceLines.join('\n'))}</div>
             </div>
-            ${state.boardCollapsed ? '' : `<div class="chalkboard-body">${boardBodyHtml}</div>`}
-          </div>
+          ` : ''}
+        </div>
+      ` : '';
 
-          ${sandboxHtml}
+      const blurOverlay = state.feynmanBlindMode ? `
+        <div class="feynman-blind-overlay">
+          <div>
+            <div style="font-size:14px;font-weight:700;margin-bottom:4px">🙈 闭卷费曼盲讲中（板书已遮罩）</div>
+            <div style="font-size:12px;color:var(--ink-secondary)">请凭记忆用自己的大白话讲透因果链，提交后立即揭晓命中与盲区</div>
+          </div>
+        </div>
+      ` : '';
+
+      return `
+        <div class="zone-head">
+          <span style="display:inline-flex;align-items:center;gap:7px">
+            <span style="font-size:12.5px;font-weight:700">动态微板书 · Evidence Canvas</span>
+            <span style="font-size:11px;font-family:var(--mono);color:var(--ink-tertiary)">${visibleCount}/${boardLines.length}</span>
+            ${state.feynmanBlindMode ? '<span class="badge amber">闭卷遮罩中</span>' : ''}
+          </span>
+          <div style="display:flex;gap:6px;align-items:center">
+            ${hiddenCount > 0 ? `<button class="icon-btn" style="height:22px;font-size:10.5px" onclick="revealEntireBoard()">全部展开</button>` : ''}
+            <button class="icon-btn" style="height:22px;font-size:10.5px" onclick="toggleBoardHistory()">${state.showBoardHistory ? '返回实时' : `历史(${state.boardSnapshots.length})`}</button>
+            <button class="icon-btn" style="height:22px;font-size:10.5px" onclick="toggleSandboxExpanded()">${state.sandboxExpanded ? '收起沙盒' : 'R5 并发沙盒'}</button>
+          </div>
+        </div>
+        <div class="zone-body">
+          <div class="board-anchor-pill">
+            <span>🎯</span>
+            <span>${escapeHtml(anchorText)}</span>
+          </div>
+          <div class="feynman-blur-wrap ${state.feynmanBlindMode ? 'blurred' : ''}">
+            ${blurOverlay}
+            <div class="feynman-blur-target">
+              <div class="chalkboard-body" style="max-height:none;border-radius:10px;border:1px solid var(--board-border);background-color:var(--board-bg)">${boardBodyHtml}</div>
+              ${state.sandboxExpanded ? `<div class="sandbox-card open" style="margin-top:10px">${sandboxBodyHtml}</div>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLiveRubricHtml(c, s) {
+      const activeQuiz = state.pendingWrongQuiz || state.pendingNodeQuiz;
+      const qKey = activeQuiz ? `quiz:${activeQuiz.id}` : `step:${c.id}:${state.stepIdx}`;
+      const kws = (state.pendingWrongQuiz?.kw || state.pendingNodeQuiz?.kw || s.kw || []);
+      const rubricMap = state.rubricStatusByStep[qKey] || {};
+      const statusMeta = {
+        unhit: { cls: 'unhit', label: '⬜ 未命中' },
+        independent: { cls: 'independent', label: '✅ 独立命中' },
+        assisted: { cls: 'assisted', label: '🧩 提示命中' },
+        flaw: { cls: 'flaw', label: '⚠️ 存在漏洞' }
+      };
+      const dueCount = (c.wrongQuestions || []).filter(w => !w.dismissed && !w.resolved).length;
+      const rubricItemsHtml = kws.length
+        ? kws.slice(0, 4).map(kw => {
+            const st = rubricMap[kw] || (state.recentPartialHits.includes(kw) ? 'assisted' : 'unhit');
+            const meta = statusMeta[st] || statusMeta.unhit;
+            return `
+              <div class="rubric-item">
+                <span style="font-weight:600">${escapeHtml(kw)}</span>
+                <span class="rubric-status ${meta.cls}">${meta.label}</span>
+              </div>
+            `;
+          }).join('')
+        : '<div style="font-size:12px;color:var(--ink-tertiary);padding:4px 0">当前步骤为热身引导；进入提问环节后将实时跟踪 2–4 个核心要件命中状态。</div>';
+
+      return `
+        <div class="zone-head">
+          <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:12.5px;font-weight:700">实时过关清单 (Live Rubric)</span>
+            <span class="correction-pill">今日纠偏 ${state.correctionCountToday || 0} 次</span>
+          </span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="icon-btn" style="height:24px;font-size:11px" onclick="startR1BlindShuffle()" title="隐藏来源章节，随机打乱顺序抽查待清错题">🎲 R1 乱序盲抽 (${dueCount})</button>
+          </div>
+        </div>
+        <div class="zone-body">
+          <div class="rubric-list">${rubricItemsHtml}</div>
+          <div class="error-gene-bar" id="errorGeneBar" style="margin-top:8px;justify-content:flex-start"></div>
         </div>
       `;
     }
@@ -7982,55 +8158,33 @@
     }
 
     function bindWorkspaceDynamicEvents() {
-      const box = document.getElementById('panelContainer');
-      if (!box) return;
-      box.querySelectorAll('[data-board-line]').forEach(el => {
-        el.addEventListener('click', () => askAboutBoardLine(Number(el.dataset.boardLine)));
-      });
-      box.querySelectorAll('[data-pred-idx]').forEach(el => {
-        el.addEventListener('click', () => {
-          const recs = suggestedPredictionsForCourse(curCourse(), curStep());
-          const pred = recs[Number(el.dataset.predIdx)];
-          if (pred) {
-            state.sandboxPredictionInput = pred;
-            runSandboxPrediction(pred);
-          }
+      const roots = [
+        document.getElementById('panelContainer'),
+        document.getElementById('evidenceCanvasZone'),
+        document.getElementById('liveRubricZone')
+      ].filter(Boolean);
+      if (!roots.length) return;
+      for (const box of roots) {
+        box.querySelectorAll('[data-board-line]').forEach(el => {
+          el.addEventListener('click', () => askAboutBoardLine(Number(el.dataset.boardLine)));
         });
-      });
-      box.querySelectorAll('[data-replay-idx]').forEach(el => {
-        el.addEventListener('click', () => {
-          const dlg = (state.dialogueByCourse[curCourse().id] || []).slice(-10);
-          const item = dlg[Number(el.dataset.replayIdx)];
-          if (item) speakText(item.content);
+        box.querySelectorAll('[data-pred-idx]').forEach(el => {
+          el.addEventListener('click', () => {
+            const recs = suggestedPredictionsForCourse(curCourse(), curStep());
+            const pred = recs[Number(el.dataset.predIdx)];
+            if (pred) {
+              state.sandboxPredictionInput = pred;
+              runSandboxPrediction(pred);
+            }
+          });
         });
-      });
-      box.querySelectorAll('button[data-node-id]').forEach(btn => {
-        btn.addEventListener('click', () => pickNode(btn.dataset.nodeId));
-      });
-      const speakBtn = document.getElementById('kmSpeakBtn');
-      if (speakBtn && state.selectedNode) speakBtn.addEventListener('click', () => speakText(state.selectedNode.speech));
-      const quizBtn = document.getElementById('kmQuizBtn');
-      if (quizBtn && state.selectedNode) quizBtn.addEventListener('click', () => quizNode(state.selectedNode.id));
-      const listVocab = curCourse().vocab || [{ word: 'idempotent', example: 'DELETE cache key is an idempotent operation.' }];
-      box.querySelectorAll('button[data-vocab-demo]').forEach(btn => {
-        const item = listVocab[Number(btn.dataset.vocabDemo)];
-        if (item) btn.addEventListener('click', () => speakText(`${item.word}. ${item.example}`));
-      });
-      box.querySelectorAll('button[data-vocab-quiz]').forEach(btn => {
-        const item = listVocab[Number(btn.dataset.vocabQuiz)];
-        if (item) btn.addEventListener('click', () => {
-          state.pendingNodeQuiz = { id: 'vocab-' + item.word, title: item.word, kw: [item.word], quiz: `请用你自己的话解释 ${item.word} 的核心含义与语境用法。` };
-          state.awaiting = true;
-          speakText(state.pendingNodeQuiz.quiz, () => { if (state.voiceMode === 'auto') startBrowserSpeechRecognition(); });
+        box.querySelectorAll('[data-replay-idx]').forEach(el => {
+          el.addEventListener('click', () => {
+            const dlg = (state.dialogueByCourse[curCourse().id] || []).slice(-10);
+            const item = dlg[Number(el.dataset.replayIdx)];
+            if (item) speakText(item.content);
+          });
         });
-      });
-      const paras = curCourse().passage || [{ en: 'Rarely do transformative breakthroughs emerge in complete isolation.', note: 'Rarely 置首触发部分倒装。' }];
-      box.querySelectorAll('button[data-para-idx]').forEach(btn => {
-        const p = paras[Number(btn.dataset.paraIdx)];
-        if (p) btn.addEventListener('click', () => speakText(`${p.en} 这句话的语法重点是：${p.note}`));
-      });
-      if (state.activeTab === 'knowledgeMap' && state.kmViewMode === 'graph') {
-        initObsidianWebGraph();
       }
     }
 
@@ -8061,6 +8215,7 @@
     function cancelActiveQuiz() {
       state.pendingNodeQuiz = null;
       state.pendingWrongQuiz = null;
+      state.r1BlindMode = false;
       state.awaiting = false;
       renderWorkspace();
     }
@@ -8525,7 +8680,11 @@
         mainBtn.setAttribute('aria-label', mainBtn.title);
       }
       if (orbHint) {
-        orbHint.textContent = state.isSpeaking ? '点击声环或按 Space 随时打断' : (state.isListening ? '正在聆听 · 可点「再想一下」暂缓提交' : '点击开讲 · 按 Space 随时打断或发言');
+        orbHint.textContent = state.isSpeaking
+          ? '点击声环或按 Space 随时打断'
+          : (state.isListening
+              ? (state.voiceMode === 'ptt' ? '正在聆听 · 松开或再按 Space 提交' : '正在聆听 · 可点「再想一下」暂缓提交')
+              : '默认按 Space 说话 · 输入框打字时空格不拦截');
       }
       if (typeof window !== 'undefined' && typeof window.redrawPresenceRing === 'function') {
         window.redrawPresenceRing();
@@ -8569,9 +8728,12 @@
     function startFeynman() {
       state.started = true;
       state.awaiting = true;
-      const prompt = '好，现在换你当老师！把刚才这一个点的前提条件、核心机制和代价用你自己的大白话讲给我听。';
+      state.feynmanBlindMode = true;
+      const prompt = '好，现在进入闭卷费曼复述！右侧板书已自动遮罩，请凭记忆用大白话把前提条件、核心机制和代价讲给我听。';
+      state.currentBoardAnchor = '✋ 闭卷费曼复述 · 不看提示讲透因果链';
       recordDialogue('tutor', prompt);
-      publishBoard(['✋ 费曼复述模式', '用自己的大白话讲清：前提条件 -> 核心机制 -> 边界代价'], { revealIndex: 2, highlight: [0] });
+      publishBoard(['✋ 闭卷费曼复述模式', '用自己的大白话讲清：前提条件 -> 核心机制 -> 边界代价'], { revealIndex: 2, highlight: [0] });
+      renderWorkspace();
       speakText(prompt, () => { if (state.voiceMode === 'auto') startBrowserSpeechRecognition(); });
     }
 
@@ -9199,6 +9361,11 @@
       stopListening(true);
       state.pendingNodeQuiz = null;
       state.pendingWrongQuiz = null;
+      state.feynmanBlindMode = false;
+      state.r1BlindMode = false;
+      state.currentBoardAnchor = '';
+      state.rubricStatusByStep = {};
+      state.hadPriorMisconception = false;
       state.started = false;
       state.awaiting = false;
       state.stepIdx = 0;
@@ -9369,7 +9536,12 @@
           }
         }
 
-        ctx.clearRect(0, 0, 420, 420);
+        ctx.clearRect(0, 0, canvas.width || 420, canvas.height || 420);
+        const canScale = typeof ctx.save === 'function' && typeof ctx.scale === 'function' && typeof ctx.restore === 'function';
+        if (canScale) {
+          ctx.save();
+          ctx.scale((canvas.width || 420) / 420, (canvas.height || 420) / 420);
+        }
         const cx = 210, cy = 210;
 
         let activeColor = isDark ? '#BAB4AA' : '#57534E';
@@ -9456,6 +9628,7 @@
           ctx.fillStyle = activeColor;
           ctx.fill();
         }
+        if (canScale) ctx.restore();
 
         if (!reduced && typeof requestAnimationFrame === 'function') {
           requestAnimationFrame(drawPresenceRingFrame);
@@ -9466,6 +9639,12 @@
         window.redrawPresenceRing = drawPresenceRingFrame;
       }
       drawPresenceRingFrame();
+    }
+
+    function isEditableTarget(el) {
+      if (!el) return false;
+      const tag = String(el.tagName || '').toUpperCase();
+      return ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || Boolean(el.isContentEditable);
     }
 
     function setupKeyboardShortcuts() {
@@ -9479,17 +9658,30 @@
           }
           return;
         }
-        const activeTag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
-        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+        if ((e.metaKey || e.ctrlKey) && ['1', '2', '3'].includes(String(e.key))) {
+          e.preventDefault();
+          if (e.key === '1') explainAnalogy();
+          else if (e.key === '2') triggerPrereq();
+          else if (e.key === '3') startFeynman();
+          return;
+        }
+        // Strict focus isolation: typing space in text input/textarea NEVER triggers recording
+        if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) return;
 
         if (e.code === 'Space') {
           e.preventDefault();
+          if (e.repeat) return;
           if (state.isSpeaking || state.isThinking) {
+            state.pttDownAt = Date.now();
             bargeInAndListen();
           } else if (state.isListening) {
             if (state.voiceMode === 'auto') toggleThoughtHold();
-            else handleDockPrimaryAction();
+            else {
+              state.pttDownAt = 0;
+              handleDockPrimaryAction();
+            }
           } else {
+            state.pttDownAt = Date.now();
             handleDockPrimaryAction();
           }
         } else if (e.code === 'Escape') {
@@ -9499,6 +9691,21 @@
           } else if (state.isListening && state.voiceMode === 'auto' && !state.isHoldingThought) {
             toggleThoughtHold();
           }
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code !== 'Space') return;
+        if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) {
+          state.pttDownAt = 0;
+          return;
+        }
+        if (state.voiceMode === 'ptt' && state.isListening && state.pttDownAt > 0 && (Date.now() - state.pttDownAt >= 320)) {
+          e.preventDefault();
+          state.pttDownAt = 0;
+          handleDockPrimaryAction();
+        } else {
+          state.pttDownAt = 0;
         }
       });
     }
@@ -9556,6 +9763,9 @@
         }
       }
       renderCourseSelect();
+      const modeSel = document.getElementById('voiceModeSelect');
+      if (modeSel) modeSel.value = state.voiceMode;
+      renderTryFirstBadge();
       selectCourse(COURSES[0].id);
       renderEngineStatusPill();
       renderVoiceStatusPill();

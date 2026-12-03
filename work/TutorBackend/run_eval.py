@@ -556,6 +556,8 @@ def run_cassette_suite(base: str, token: str, cassettes_dir: Path = CASSETTES_DI
             for idx, step in enumerate(turns):
                 endpoint = str(step.get("endpoint") or "/v1/lesson/turn")
                 req_payload = dict(step.get("request") or {})
+                if endpoint == "/v1/lesson/turn" and not cassette.get("three_tier"):
+                    req_payload.setdefault("three_tier", False)
                 if step.get("carry_prior_state") and endpoint == "/v1/lesson/turn":
                     req_payload.setdefault("recent_partial_hits", list(prior_hits))
                     req_payload.setdefault("recent_missing_concepts", list(prior_missing))

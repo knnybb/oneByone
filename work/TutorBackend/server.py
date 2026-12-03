@@ -52,14 +52,17 @@ from pedagogy import (  # noqa: E402
     STRICT_CATEGORIES,
     StreamingTurnExtractor,
     append_unique_tag as _append_unique_tag,
+    apply_judge_verdict,
     as_str_list as _as_str_list,
     build_chat_messages,
     build_error_gene_labels,
+    build_fast_judge_messages,
     build_lesson_plan,
     build_lesson_plan_messages,
     build_low_confidence_degraded_turn,
     build_plan_system_prompt,
     build_tutor_system_prompt,
+    classify_fast_filter,
     coerce_bool as _coerce_bool,
     coerce_confidence as _coerce_confidence,
     detect_classroom_intent as _detect_classroom_intent,
@@ -70,6 +73,7 @@ from pedagogy import (  # noqa: E402
     guardian_validate,
     is_speech_friendly,
     is_speech_leaking_answer,
+    is_valid_judge_payload,
     merge_llm_plan,
     resolve_r_stage,
     resolve_turn_mode,
@@ -532,6 +536,7 @@ def _build_gateway_request(
     is_anthropic: bool,
     stream: bool,
     max_tokens: int = 720,
+    temperature: float = 0.35,
 ) -> urllib.request.Request:
     headers = {"Content-Type": "application/json"}
     if is_anthropic:
@@ -541,7 +546,7 @@ def _build_gateway_request(
         req_payload: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "temperature": 0.35,
+            "temperature": temperature,
             "system": sys_prompt,
             "messages": _make_anthropic_messages(chat_messages),
             "stream": stream,
@@ -558,9 +563,9 @@ def _build_gateway_request(
         if _uses_max_completion_tokens(model):
             req_payload["max_completion_tokens"] = max_tokens
             if not _is_reasoning_only_model(model):
-                req_payload["temperature"] = 0.35
+                req_payload["temperature"] = temperature
         else:
-            req_payload["temperature"] = 0.35
+            req_payload["temperature"] = temperature
             req_payload["max_tokens"] = max_tokens
         if model.startswith(("glm-4.5", "glm-4.7", "glm-5")):
             req_payload["thinking"] = {"type": "disabled"}
@@ -690,6 +695,108 @@ def _validate_gateway_setup(payload: dict[str, Any]) -> tuple[str, str, bool, st
 
 def _is_grading_mode(payload: dict[str, Any]) -> bool:
     return resolve_turn_mode(payload) == "ask"
+
+
+def call_fast_judge_gateway(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """Tier-1 Cold Semantic Judge LLM (Prompt B): temperature=0, max_tokens<=150, strict JSON."""
+    base_url, api_key, is_anthropic, setup_err = _validate_gateway_setup(payload)
+    if setup_err:
+        return None, setup_err
+
+    candidates = _resolve_model_candidates(payload)
+    judge_budget = min(5.5, _resolve_timeout_sec(os.environ.get("GLM_TIMEOUT_SEC")))
+    deadline = time.monotonic() + judge_budget
+    sys_prompt, chat_messages = build_fast_judge_messages(payload)
+
+    last_reason = "judge-unavailable"
+    for model in candidates:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.8:
+            last_reason = f"judge-timeout-budget:{model}"
+            break
+        req = _build_gateway_request(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            sys_prompt=sys_prompt,
+            chat_messages=chat_messages,
+            is_anthropic=is_anthropic,
+            stream=False,
+            max_tokens=150,
+            temperature=0.0,
+        )
+        try:
+            with _SAFE_OPENER.open(req, timeout=remaining) as resp:
+                raw_bytes = resp.read(MAX_UPSTREAM_JSON_BYTES + 1)
+            if len(raw_bytes) > MAX_UPSTREAM_JSON_BYTES:
+                last_reason = f"judge-response-too-large:{model}"
+                continue
+            raw = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(raw, dict):
+                last_reason = f"judge-invalid-envelope:{model}"
+                continue
+            content, total_tokens, err_tag = _extract_gateway_content_and_tokens(raw, is_anthropic)
+            if content is None:
+                last_reason = f"judge-{err_tag}:{model}"
+                continue
+            parsed = json.loads(extract_json_object(content))
+            if not is_valid_judge_payload(parsed):
+                last_reason = f"judge-schema-mismatch:{model}"
+                continue
+            parsed["_judge_model"] = model
+            parsed["_judge_tokens"] = total_tokens
+            return parsed, ""
+        except urllib.error.HTTPError as exc:
+            last_reason = f"judge-http-{exc.code}:{model}"
+            if exc.code in _FAST_FAIL_HTTP_CODES:
+                break
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as exc:
+            last_reason = f"judge-fallback:{type(exc).__name__}:{model}"
+    return None, last_reason
+
+
+def _prepare_three_tier_payload(
+    payload: dict[str, Any],
+    on_status: Callable[[dict[str, str]], None] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run 5ms fast-filter and, for substantive answers with API Key, mandatory Prompt B Judge."""
+    if not _coerce_bool(payload.get("three_tier"), default=True):
+        return payload, {"fastFilterAction": "legacy-single-turn", "fastFilterReason": "three_tier=false", "judgeTokens": 0}
+    _, _, _, setup_err = _validate_gateway_setup(payload)
+    has_gateway = (setup_err == "")
+    fast = classify_fast_filter(payload, has_gateway=has_gateway)
+    trace: dict[str, Any] = {
+        "fastFilterAction": fast["action"],
+        "fastFilterReason": fast["reason"],
+        "judgeTokens": 0,
+    }
+    if fast["action"] != "needs_judge":
+        return payload, trace
+
+    if on_status is not None:
+        on_status({"phase": "judging", "message": "正在核对语义要件..."})
+
+    judge_raw, judge_err = call_fast_judge_gateway(payload)
+    if judge_raw is None:
+        trace["judgeFallbackReason"] = judge_err
+        return payload, trace
+
+    state_decision = apply_judge_verdict(payload, judge_raw)
+    enriched = dict(payload)
+    enriched["_state_decision"] = state_decision
+    trace["judgeTokens"] = int(judge_raw.get("_judge_tokens") or 0)
+    trace["judgeModel"] = str(judge_raw.get("_judge_model") or "")
+    return enriched, trace
 
 
 def call_model_gateway(payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
@@ -876,11 +983,14 @@ def call_model_gateway_stream(
         leak_detected = False
         reported_tokens = 0
 
+        state_decision = payload.get("_state_decision")
+        is_valve_unlock = isinstance(state_decision, dict) and state_decision.get("valveStage") == "scaffolded_pass_unlock"
+
         def _maybe_emit(new_chunk: str) -> None:
             nonlocal leak_detected
             if not new_chunk or leak_detected:
                 return
-            if is_speech_leaking_answer(
+            if not is_valve_unlock and is_speech_leaking_answer(
                 extractor.speech_text,
                 expected,
                 student_answer=student_answer,
@@ -1389,13 +1499,16 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
         accept_header = (self.headers.get("Accept") or "").lower()
         wants_stream = _coerce_bool(payload.get("stream"), default=False) or ("text/event-stream" in accept_header)
         if not wants_stream:
-            gateway_turn, reason = call_model_gateway(payload)
+            enriched_payload, tier_trace = _prepare_three_tier_payload(payload)
+            gateway_turn, reason = call_model_gateway(enriched_payload)
             guarded = self._finalize_lesson_turn(
-                payload=payload,
+                payload=enriched_payload,
                 gateway_turn=gateway_turn,
                 reason=reason,
                 started=started,
             )
+            guarded["fastFilterAction"] = tier_trace["fastFilterAction"]
+            guarded["totalTokens"] = int(guarded.get("totalTokens") or 0) + int(tier_trace.get("judgeTokens") or 0)
             self._send_json(200, guarded)
             return
 
@@ -1414,18 +1527,24 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
             emitted_chunks.append(chunk)
             self._write_sse_event("delta", {"delta": chunk})
 
+        def _on_status(status_obj: dict[str, str]) -> None:
+            self._write_sse_event("status", status_obj)
+
         try:
-            gateway_turn, reason, meta = call_model_gateway_stream(payload, _on_delta)
+            enriched_payload, tier_trace = _prepare_three_tier_payload(payload, on_status=_on_status)
+            gateway_turn, reason, meta = call_model_gateway_stream(enriched_payload, _on_delta)
             streamed_speech = str(meta.get("streamed_speech") or "".join(emitted_chunks))
             stream_leak_detected = bool(meta.get("stream_leak_detected"))
             guarded = self._finalize_lesson_turn(
-                payload=payload,
+                payload=enriched_payload,
                 gateway_turn=gateway_turn,
                 reason=reason,
                 started=started,
                 streamed_speech=streamed_speech,
                 stream_leak_detected=stream_leak_detected,
             )
+            guarded["fastFilterAction"] = tier_trace["fastFilterAction"]
+            guarded["totalTokens"] = int(guarded.get("totalTokens") or 0) + int(tier_trace.get("judgeTokens") or 0)
             if not emitted_chunks and not stream_leak_detected and guarded["speech"]:
                 self._write_sse_event("delta", {"delta": guarded["speech"]})
             self._write_sse_event("turn", guarded)

@@ -1911,6 +1911,199 @@ class TutorBackendUnitTests(unittest.TestCase):
         wei_res = backend_server.evaluate_keywords_detailed("因为还没交到对方手里，未实际交付所以不能要回", ["未实际交付", "不能要回"])
         self.assertTrue(wei_res["accepted"])
 
+    def test_fast_filter_boundary_never_bypasses_judge_for_substantive_answer(self) -> None:
+        empty_f = backend_server.classify_fast_filter({"mode": "ask", "student_answer": ""}, has_gateway=True)
+        self.assertEqual(empty_f["action"], "empty")
+
+        refusal_f = backend_server.classify_fast_filter(
+            {"mode": "ask", "student_answer": "不知道", "expected_keywords": ["幂等"]},
+            has_gateway=True,
+        )
+        self.assertEqual(refusal_f["action"], "meta")
+
+        meta_f = backend_server.classify_fast_filter(
+            {"mode": "ask", "student_answer": "跳过这题", "expected_keywords": ["幂等"]},
+            has_gateway=True,
+        )
+        self.assertEqual(meta_f["action"], "meta")
+
+        sub_online = backend_server.classify_fast_filter(
+            {"mode": "ask", "student_answer": "因为删缓存是幂等的而且写多读少", "expected_keywords": ["幂等", "写多读少"]},
+            has_gateway=True,
+        )
+        self.assertEqual(sub_online["action"], "needs_judge")
+
+        sub_offline = backend_server.classify_fast_filter(
+            {"mode": "ask", "student_answer": "因为删缓存是幂等的", "expected_keywords": ["幂等"]},
+            has_gateway=False,
+        )
+        self.assertEqual(sub_offline["action"], "offline")
+
+        self.assertEqual(backend_server.resolve_turn_mode({"try_first": True, "student_answer": ""}), "ask")
+
+    def test_three_tier_sse_judge_pipeline_valves_corrections_and_try_first(self) -> None:
+        calls: list[dict[str, object]] = []
+        judge_queue: list[dict[str, object]] = []
+        tutor_speech = {"text": "收到，我们继续推演下一步？"}
+
+        class _ThreeTierGateway(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                calls.append(body)
+                if not body.get("stream"):
+                    verdict = judge_queue.pop(0)
+                    env = json.dumps({"choices": [{"message": {"content": json.dumps(verdict, ensure_ascii=False)}}]}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(env)))
+                    self.end_headers()
+                    self.wfile.write(env)
+                    return
+
+                turn_json = json.dumps({
+                    "speech": tutor_speech["text"],
+                    "boardAnchor": "核心因果链验证",
+                    "boardLines": ["DB -> Cache 顺序验证"],
+                    "nextAction": "listen",
+                    "confidence": 0.9,
+                    "evidence": ["资料依据：先改库再删缓存"],
+                    "accepted": False,
+                }, ensure_ascii=False)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.end_headers()
+                frame = json.dumps({"choices": [{"delta": {"content": turn_json}}]}, ensure_ascii=False)
+                self.wfile.write(f"data: {frame}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+
+        gw = ThreadingHTTPServer(("127.0.0.1", 0), _ThreeTierGateway)
+        threading.Thread(target=gw.serve_forever, daemon=True).start()
+        try:
+            os.environ["GLM_BASE_URL"] = f"http://127.0.0.1:{gw.server_address[1]}/chat"
+            os.environ["GLM_MODEL"] = "glm-4.7-flash"
+
+            def _run_sse(extra: dict[str, object]) -> tuple[list[tuple[str, str]], dict[str, object]]:
+                payload = {
+                    "course_name": "编程 · Redis 缓存与双写一致性",
+                    "subject_category": "计算机与编程",
+                    "node_id": "r3",
+                    "question": "为什么工程上优先删缓存而不是更新缓存？",
+                    "expected_keywords": ["幂等", "写多读少"],
+                    "material_excerpt": "删除缓存具有幂等性，写多读少时避免无效计算。",
+                    "student_answer": "因为删一次和删多次结果一致，而且读少的时候不用白算。",
+                    "attempt_count": 1,
+                    "stream": True,
+                    "three_tier": True,
+                }
+                payload.update(extra)
+                st, _, raw = self._raw_request(
+                    "POST",
+                    "/v1/lesson/turn",
+                    body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+                )
+                self.assertEqual(st, 200)
+                evs: list[tuple[str, str]] = []
+                for blk in raw.decode("utf-8").split("\n\n"):
+                    if not blk.strip():
+                        continue
+                    en, dt = "", ""
+                    for ln in blk.splitlines():
+                        if ln.startswith("event:"):
+                            en = ln[6:].strip()
+                        elif ln.startswith("data:"):
+                            dt = ln[5:].strip()
+                    evs.append((en, dt))
+                turn_obj = [json.loads(d) for e, d in evs if e == "turn"][0]
+                return evs, turn_obj
+
+            # 1. Plain-language reasoning passes + Judge budget <=150 & temp=0 + status event
+            judge_queue.append({
+                "matched_points": ["幂等", "写多读少"],
+                "missing_points": [],
+                "misconceptions": [],
+                "answer_quality": "genuine_reasoning",
+                "meta_intent": "none",
+                "mastery_attribution": "full",
+                "confidence": 0.94,
+            })
+            evs1, t1 = _run_sse({})
+            self.assertEqual(calls[0].get("max_tokens"), 150)
+            self.assertEqual(calls[0].get("temperature"), 0.0)
+            status_msgs = [json.loads(d) for e, d in evs1 if e == "status"]
+            self.assertTrue(any(m.get("phase") == "judging" and "正在核对" in m.get("message", "") for m in status_msgs))
+            self.assertTrue(t1["accepted"])
+            self.assertEqual(t1["r6Attribution"], "independent")
+            self.assertEqual(t1["nextAction"], "advance")
+
+            # 2. Reversed causality blocked & mapped
+            judge_queue.append({
+                "matched_points": [],
+                "missing_points": ["幂等", "写多读少"],
+                "misconceptions": ["因果方向倒置"],
+                "answer_quality": "reversed_causality",
+                "meta_intent": "none",
+                "mastery_attribution": "none",
+                "confidence": 0.9,
+            })
+            _, t2 = _run_sse({"student_answer": "因为先删缓存才会让数据库一致"})
+            self.assertFalse(t2["accepted"])
+            self.assertEqual(t2["errorType"], "reversed_causality")
+
+            # 3. Stuck 2 rounds -> binary choice downgrade
+            judge_queue.append({
+                "matched_points": ["幂等"],
+                "missing_points": ["写多读少"],
+                "misconceptions": [],
+                "answer_quality": "vague_guess",
+                "meta_intent": "none",
+                "mastery_attribution": "partial",
+                "confidence": 0.85,
+            })
+            _, t3 = _run_sse({"attempt_count": 2, "student_answer": "就是因为幂等吧"})
+            self.assertFalse(t3["accepted"])
+            self.assertEqual(t3["valveStage"], "binary_choice_or_spot_error")
+
+            # 4. Stuck 3 rounds -> scaffolded_pass unlock + 24h R1 queue
+            judge_queue.append({
+                "matched_points": ["幂等"],
+                "missing_points": ["写多读少"],
+                "misconceptions": ["仍忽略读少写多开销"],
+                "answer_quality": "vague_guess",
+                "meta_intent": "none",
+                "mastery_attribution": "partial",
+                "confidence": 0.82,
+            })
+            tutor_speech["text"] = "连续3轮触发解锁：核心是幂等和写多读少避免白算，已记入24小时后R1清账。"
+            _, t4 = _run_sse({"attempt_count": 3, "student_answer": "还是说不清第二个"})
+            self.assertTrue(t4["accepted"])
+            self.assertTrue(t4["scaffoldedPass"])
+            self.assertEqual(t4["nextAction"], "advance")
+            self.assertEqual(t4["dueReviewHours"], 24)
+            self.assertEqual(t4["masteryDeltas"], [{"nodeID": "r3", "state": "needsReview"}])
+
+            # 5. Retry resolved after struggle -> correctionDelta == 1
+            judge_queue.append({
+                "matched_points": ["幂等", "写多读少"],
+                "missing_points": [],
+                "misconceptions": [],
+                "answer_quality": "genuine_reasoning",
+                "meta_intent": "none",
+                "mastery_attribution": "full",
+                "confidence": 0.93,
+            })
+            _, t5 = _run_sse({"attempt_count": 2, "had_prior_misconception": True})
+            self.assertTrue(t5["accepted"])
+            self.assertEqual(t5["correctionDelta"], 1)
+        finally:
+            gw.shutdown()
+            gw.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
