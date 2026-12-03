@@ -141,6 +141,8 @@ work\BreezeWin\start_tutor_win.bat
 ```
 如需手动在浏览器中使用 `8787` SSE 流式后端与 `/v1/state/sync` 档案同步，请先按「方式三」启动本地后端，然后访问 `http://127.0.0.1:8787/`。
 
+> **Web 端语音增强**：支持 Breeze WebSocket（`8081`）连续推流与 WSOLA 保调变速、6 组 Voice Design 语气预设与快速声音克隆、16 kHz WAV 录音 + `8787` ASR 转写兜底（中英混读/离线 Whisper）、AEC+VAD 免按键纯语音打断，以及左侧状态胶囊一键拉起本地 `8080` 语音服务。
+
 ### 方式三：独立启动本地 `TutorBackend` 服务（Port `8787`）
 `TutorBackend` 默认开启鉴权保护：当未配置 `TUTOR_SESSION_TOKEN` 时，手动调试需显式设置 `TUTOR_ALLOW_DEV_ANON=1` 才放行 `/v1/*` 接口。
 
@@ -161,11 +163,13 @@ python3 work/TutorBackend/server.py
 | 方法与路径 | 说明 |
 | :--- | :--- |
 | `GET /` · `GET /index.html` | 直接托管 Web 版单页界面（`outputs/02-语音家教体验小样.html`） |
-| `GET /health` | 健康检查与当前网关/模型/语音托管状态 |
+| `GET /health` | 健康检查与当前网关/模型/本地语音（`8080`）/ASR 状态 |
 | `POST /v1/lesson/turn` | Guarded Education Agent 课堂轮次接口（支持 JSON 与 `stream: true` SSE 流式） |
 | `POST /v1/lesson/plan` | 基于资料目录与摘要生成章节计划、先修链与 R5 预测提示语 |
 | `GET / POST / DELETE /v1/state/sync` | 学习档案版本化同步（乐观并发校验与隐私逻辑删除） |
 | `POST /v1/tts/speech` | 云端商业 TTS 代理（含 SSRF 与 DNS 重绑定防护） |
+| `GET /v1/tts/local/status` · `POST /v1/tts/local/start` | 探测本地 Breeze `8080` 状态并按需一键拉起（仅限 loopback） |
+| `POST /v1/asr/transcribe` | 语音转写接口（支持本机 `mlx_whisper` / `whisper` / `whisper-cli` 或兼容 OpenAI `/v1/audio/transcriptions` 端点） |
 | `GET /v1/downloads/info` · `/v1/tts/model/manifest` · `/v1/tts/model/files/<path>` | 模型下载源信息与内网本地模型分发（支持 Range 断点续传） |
 
 #### 常用环境变量
