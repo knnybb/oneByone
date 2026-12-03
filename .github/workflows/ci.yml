@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  backend-and-web:
+    name: Backend, Eval & Web Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          python-check: false
+          node-version: "20"
+
+      - name: Run Python backend & Web JS unit tests
+        run: python3 -m unittest discover -s work/TutorBackend -p "test_*.py" -v
+
+      - name: Run offline pedagogy & Guardian eval gate
+        run: python3 work/TutorBackend/run_eval.py
+
+      - name: Verify bundled HTML & TutorBackend byte identity
+        run: |
+          diff -q "outputs/02-语音家教体验小样.html" "outputs/同桌老师.app/Contents/Resources/app/index.html"
+          diff -q "work/TutorBackend/server.py" "outputs/同桌老师原生版.app/Contents/Resources/TutorBackend/server.py"
+          diff -q "work/TutorBackend/pedagogy.py" "outputs/同桌老师原生版.app/Contents/Resources/TutorBackend/pedagogy.py"
+
+  macos-native:
+    name: macOS Native Swift Tests
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run TutorVoiceKit Swift unit tests
+        run: swift test --package-path work/TutorVoiceNative

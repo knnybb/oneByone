@@ -14,18 +14,26 @@ Endpoints:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
+import http.client
 import ipaddress
 import json
 import math
 import os
 import re
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -81,10 +89,15 @@ BREEZE_WIN_RUNTIME_RELEASE = "https://github.com/HoppouAI/Breeze-TTS-2.cpp/relea
 MODEL_STREAM_CHUNK_BYTES = 256 * 1024
 
 MAX_BODY_BYTES = 1_048_576
+MAX_ASR_BODY_BYTES = 20 * 1024 * 1024
+MAX_ASR_AUDIO_BYTES = 15 * 1024 * 1024
 MAX_UPSTREAM_JSON_BYTES = 1_048_576
 MAX_TTS_BYTES = 16 * 1024 * 1024
 MAX_USER_ID_LEN = 64
 MAX_TRACKED_KEYS = 4096
+
+_LOCAL_TTS_LOCK = threading.Lock()
+_LOCAL_TTS_PROC: subprocess.Popen[bytes] | None = None
 
 DEFAULT_GATEWAY_MODEL = "glm-4.7-flash"
 DEFAULT_GATEWAY_TIMEOUT_SEC = 10.5
@@ -104,7 +117,111 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(newurl, code, f"Redirects are disabled ({code})", headers, fp)
 
 
-_SAFE_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+def _resolve_and_validate_ips(
+    host: str,
+    port: int | None,
+    resolver: Callable[..., list[Any]] | None = None,
+) -> list[str]:
+    """Resolve and validate target IPs once so TCP connects cannot rebind to private networks."""
+    active_resolver = socket.getaddrinfo if resolver is None else resolver
+    clean_host = (host or "").strip("[]").rstrip(".").lower()
+    if not clean_host:
+        raise urllib.error.URLError("blocked unsafe upstream host")
+    is_loopback_host = clean_host in {"127.0.0.1", "localhost", "::1"}
+    if not is_loopback_host and clean_host.endswith((".local", ".internal", ".localhost", ".arpa")):
+        raise urllib.error.URLError("blocked unsafe upstream hostname")
+
+    try:
+        literal_ip = ipaddress.ip_address(clean_host)
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if not is_loopback_host and not _is_public_ip(literal_ip, allow_tun_fake_ip=False):
+            raise urllib.error.URLError("blocked unsafe upstream IP")
+        return [str(literal_ip)]
+
+    try:
+        infos = active_resolver(clean_host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise urllib.error.URLError(f"upstream DNS resolution failed: {exc}") from exc
+
+    validated_ips: list[str] = []
+    for info in infos:
+        sockaddr = info[4] if len(info) > 4 else ()
+        if not sockaddr:
+            continue
+        ip_str = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(ip_str)
+        except ValueError as exc:
+            raise urllib.error.URLError("blocked invalid upstream IP") from exc
+        if not is_loopback_host and not _is_public_ip(resolved_ip, allow_tun_fake_ip=True):
+            raise urllib.error.URLError("blocked unsafe upstream IP")
+        if ip_str not in validated_ips:
+            validated_ips.append(ip_str)
+
+    if not validated_ips:
+        raise urllib.error.URLError("blocked unsafe upstream IP")
+    return validated_ips
+
+
+def _connect_pinned_socket(
+    host: str,
+    port: int,
+    timeout: Any,
+    source_address: Any,
+) -> socket.socket:
+    ips = _resolve_and_validate_ips(host, port)
+    last_err: OSError | None = None
+    for ip in ips:
+        try:
+            return socket.create_connection((ip, port), timeout, source_address)
+        except OSError as exc:
+            last_err = exc
+    if last_err is not None:
+        raise last_err
+    raise OSError("failed to connect to validated upstream IP")
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection pinned to the validated resolved IP to defeat DNS rebinding."""
+
+    def connect(self) -> None:
+        self.sock = _connect_pinned_socket(self.host, self.port, self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection pinned to the validated IP while preserving original SNI and cert verification."""
+
+    def connect(self) -> None:
+        self.sock = _connect_pinned_socket(self.host, self.port, self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=server_hostname)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_PinnedHTTPConnection, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(
+            _PinnedHTTPSConnection,
+            req,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
+
+
+_SAFE_OPENER = urllib.request.build_opener(_NoRedirectHandler(), _PinnedHTTPHandler(), _PinnedHTTPSHandler())
 
 
 class SlidingWindowRateLimiter:
@@ -295,6 +412,42 @@ def _is_safe_upstream_url(
         if not _is_public_ip(resolved_ip, allow_tun_fake_ip=True):
             return False
     return True
+
+
+_ALLOWED_LOOPBACK_ASR_SUFFIXES = (
+    "/transcriptions",
+    "/transcribe",
+    "/inference",
+    "/asr",
+    "/speech-to-text",
+    "/stt",
+)
+
+
+def _is_safe_asr_url(raw_url: str, *, from_env: bool, server_port: int | None = None) -> bool:
+    """Validate ASR upstream URL and restrict caller-supplied loopback URLs to dedicated ASR paths."""
+    if not _is_safe_upstream_url(raw_url):
+        return False
+    if from_env:
+        return True
+    try:
+        parsed = urlparse(raw_url.strip())
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        return True
+
+    if server_port is None:
+        try:
+            server_port = int(os.environ.get("TUTOR_PORT", "8787"))
+        except ValueError:
+            server_port = 8787
+    target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if target_port == server_port:
+        return False
+    clean_path = parsed.path.rstrip("/").lower()
+    return any(clean_path.endswith(suffix) for suffix in _ALLOWED_LOOPBACK_ASR_SUFFIXES)
 
 
 def _resolve_timeout_sec(raw: str | None, default: float = DEFAULT_GATEWAY_TIMEOUT_SEC) -> float:
@@ -822,8 +975,13 @@ def _allowed_cors_origin(origin: str) -> str | None:
     if not cleaned:
         return None
     lowered = cleaned.lower()
+    has_session_token = bool(os.environ.get("TUTOR_SESSION_TOKEN", "").strip())
     if lowered == "null":
-        return "null" if os.environ.get("TUTOR_ALLOW_FILE_ORIGIN", "1") != "0" else None
+        if os.environ.get("TUTOR_ALLOW_FILE_ORIGIN", "1") == "0":
+            return None
+        if not has_session_token and os.environ.get("TUTOR_ALLOW_ANON_NULL_ORIGIN", "") != "1":
+            return None
+        return "null"
     if lowered.startswith("file://"):
         return cleaned if os.environ.get("TUTOR_ALLOW_FILE_ORIGIN", "1") != "0" else None
     extra = {item.strip() for item in os.environ.get("TUTOR_CORS_ORIGINS", "").split(",") if item.strip()}
@@ -872,7 +1030,9 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
     server_version = "OneByOneTutorBackend/1.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        return
+        if os.environ.get("TUTOR_ACCESS_LOG") != "1":
+            return
+        sys.stderr.write(f"[TutorBackend] {self.address_string()} - {fmt % args}\n")
 
     def _send_cors_headers(self) -> None:
         origin = self.headers.get("Origin", "")
@@ -883,7 +1043,7 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
             self.send_header(
                 "Access-Control-Allow-Headers",
-                "Content-Type, Authorization, Accept, Cache-Control, Pragma, Last-Event-ID, X-Requested-With, X-LLM-API-Key",
+                "Content-Type, Authorization, Accept, Cache-Control, Pragma, Last-Event-ID, X-Requested-With, X-LLM-API-Key, X-ASR-API-Key",
             )
             self.send_header("Access-Control-Expose-Headers", "Content-Type")
             self.send_header("Access-Control-Max-Age", "600")
@@ -923,7 +1083,7 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
         expected = f"Bearer {required}"
         return hmac.compare_digest(header.encode("utf-8"), expected.encode("utf-8"))
 
-    def _read_json(self) -> tuple[dict[str, Any] | None, int, str]:
+    def _read_json(self, max_bytes: int = MAX_BODY_BYTES) -> tuple[dict[str, Any] | None, int, str]:
         raw_len = self.headers.get("Content-Length")
         if raw_len is None or not raw_len.strip():
             return {}, 200, ""
@@ -935,7 +1095,7 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
             return None, 400, "invalid_content_length"
         if length == 0:
             return {}, 200, ""
-        if length > MAX_BODY_BYTES:
+        if length > max_bytes:
             return None, 413, "payload_too_large"
         try:
             raw = self.rfile.read(length)
@@ -1007,6 +1167,8 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/health":
+            tts_probe = _probe_local_tts_health(timeout=0.25)
+            asr_backends = _detect_local_asr_backends()
             self._send_json(200, {
                 "status": "ok",
                 "service": "onebyone-tutor-backend",
@@ -1014,7 +1176,21 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
                 "gateway_configured": bool(os.environ.get("GLM_API_KEY") or os.environ.get("OPENAI_API_KEY")),
                 "byok_supported": True,
                 "voice_model_hosted": _resolve_voice_model_dir() is not None,
+                "local_tts_online": bool(tts_probe.get("online")),
+                "local_tts_status": tts_probe.get("status", "offline"),
+                "local_tts_ws_port": tts_probe.get("ws_port", 0),
+                "asr_backends": asr_backends,
+                "asr_available": bool(asr_backends),
             })
+            return
+
+        if parsed.path == "/v1/tts/local/status":
+            if not self._check_auth():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            qs = parse_qs(parsed.query)
+            tts_url = (qs.get("url") or [os.environ.get("BREEZE_URL", "http://127.0.0.1:8080")])[0]
+            self._send_json(200, _probe_local_tts_health(tts_url, timeout=0.6))
             return
 
         if parsed.path == "/v1/downloads/info":
@@ -1076,6 +1252,12 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/v1/tts/speech":
             self._handle_tts_speech()
+            return
+        if parsed.path == "/v1/tts/local/start":
+            self._handle_local_tts_start()
+            return
+        if parsed.path == "/v1/asr/transcribe":
+            self._handle_asr_transcribe()
             return
 
         self._send_json(404, {"error": "not_found"})
@@ -1350,6 +1532,109 @@ class TutorBackendHandler(BaseHTTPRequestHandler):
         except (urllib.error.URLError, TimeoutError, OSError):
             self._send_json(502, {"error": "cloud_tts_upstream_unavailable"})
 
+    def _handle_local_tts_start(self) -> None:
+        if not _check_rate_limit(f"tts-start:{self._client_key()}"):
+            self._send_json(429, {"error": "rate_limit_exceeded"})
+            return
+        payload, err_code, err_msg = self._read_json()
+        if payload is None:
+            self._send_json(err_code, {"error": err_msg})
+            return
+        tts_url = str(payload.get("url") or os.environ.get("BREEZE_URL") or "http://127.0.0.1:8080").strip()
+        status_code, body = _start_local_tts_service(tts_url)
+        self._send_json(status_code, body)
+
+    def _handle_asr_transcribe(self) -> None:
+        if not _check_rate_limit(f"asr:{self._client_key()}"):
+            self._send_json(429, {"error": "rate_limit_exceeded"})
+            return
+        payload, err_code, err_msg = self._read_json(max_bytes=MAX_ASR_BODY_BYTES)
+        if payload is None:
+            self._send_json(err_code, {"error": err_msg})
+            return
+
+        raw_b64 = str(payload.get("audio_base64") or "").strip()
+        if not raw_b64:
+            self._send_json(400, {"error": "audio_required"})
+            return
+        if raw_b64.startswith("data:") and "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1].strip()
+        try:
+            audio_bytes = base64.b64decode(raw_b64, validate=True)
+        except (ValueError, binascii.Error):
+            self._send_json(400, {"error": "invalid_audio_base64"})
+            return
+        if not audio_bytes:
+            self._send_json(400, {"error": "empty_audio"})
+            return
+        if len(audio_bytes) > MAX_ASR_AUDIO_BYTES:
+            self._send_json(413, {"error": "audio_too_large"})
+            return
+
+        mime_type = str(payload.get("mime_type") or "audio/wav").split(";")[0].strip().lower() or "audio/wav"
+        ext = _audio_ext_for_mime(mime_type)
+        lang_raw = str(payload.get("language") or "auto").strip().lower()
+        lang = "zh" if lang_raw.startswith("zh") else ("en" if lang_raw.startswith("en") else "auto")
+
+        payload_asr_url = str(payload.get("asr_url") or "").strip()
+        target_url = str(
+            payload_asr_url
+            or os.environ.get("ASR_API_URL")
+            or os.environ.get("WHISPER_API_URL")
+            or ""
+        ).strip()
+        if target_url:
+            srv_port = self.server.server_address[1] if hasattr(self, "server") and self.server else None
+            if not _is_safe_asr_url(target_url, from_env=not bool(payload_asr_url), server_port=srv_port):
+                self._send_json(400, {"error": "unsafe_upstream_url"})
+                return
+            asr_model = str(payload.get("asr_model") or os.environ.get("ASR_MODEL") or "whisper-1").strip() or "whisper-1"
+            asr_key = str(
+                payload.get("asr_api_key")
+                or self.headers.get("X-ASR-API-Key")
+                or os.environ.get("ASR_API_KEY")
+                or ""
+            ).strip()
+            fields = {"model": asr_model}
+            if lang in {"zh", "en"}:
+                fields["language"] = lang
+            body, content_type = _build_multipart_form(fields, "file", f"speech{ext}", audio_bytes, mime_type)
+            headers = {"Content-Type": content_type, "Accept": "application/json"}
+            if asr_key:
+                headers["Authorization"] = f"Bearer {asr_key}"
+            req = urllib.request.Request(target_url, data=body, headers=headers, method="POST")
+            try:
+                with _SAFE_OPENER.open(req, timeout=25.0) as resp:
+                    raw_resp = resp.read(MAX_UPSTREAM_JSON_BYTES)
+                text_val = _extract_asr_text(raw_resp)
+                self._send_json(200, {"text": text_val, "engine": "http", "language": lang, "model": asr_model})
+                return
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    detail = exc.read(512).decode("utf-8", errors="ignore")
+                except Exception:
+                    pass
+                self._send_json(502, {"error": "asr_upstream_error", "status": exc.code, "detail": detail})
+                return
+            except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(502, {"error": "asr_upstream_unavailable"})
+                return
+
+        cli_text, cli_engine, cli_err = _transcribe_via_local_cli(audio_bytes, ext, lang)
+        if cli_engine is not None:
+            if cli_err:
+                self._send_json(502, {"error": "asr_cli_failed", "engine": cli_engine, "detail": cli_err})
+                return
+            self._send_json(200, {"text": cli_text, "engine": cli_engine, "language": lang})
+            return
+
+        self._send_json(503, {
+            "error": "asr_not_configured",
+            "message": "未检测到本地 Whisper/SenseVoice 引擎，也未配置 ASR 端点。可在设置中填写本地 Whisper Server (如 http://127.0.0.1:8082/v1/audio/transcriptions) 或兼容云端转写端点。",
+            "detected_backends": _detect_local_asr_backends(),
+        })
+
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         if not self._check_auth():
@@ -1526,6 +1811,396 @@ def _safe_resolve_model_file(model_dir: Path, raw_rel: str) -> Path | None:
         if str(resolved).startswith(str(allowed_root) + os.sep) or resolved == allowed_root:
             return resolved
     return None
+
+
+def _normalize_local_tts_origin(tts_url: str) -> tuple[str, str, int] | None:
+    """Validate and normalize a loopback Breeze TTS URL into (origin, host, port)."""
+    raw = (tts_url or "").strip() or "http://127.0.0.1:8080"
+    if "://" not in raw:
+        raw = f"http://{raw}"
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").strip().lower()
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        return None
+    port = parsed.port or (443 if parsed.scheme == "https" else 8080)
+    netloc_host = "[::1]" if host == "::1" else host
+    return f"{parsed.scheme}://{netloc_host}:{port}", host, port
+
+
+def _find_win_breeze_assets(
+    root: Path,
+    env: dict[str, str] | None = None,
+    *,
+    min_gguf_bytes: int = 1_000_000_000,
+) -> dict[str, Path | None]:
+    """Locate Windows Breeze-TTS-2.cpp runtime executable and GGUF weights across standard dirs."""
+    source_env = os.environ if env is None else env
+    local_app = (source_env.get("LOCALAPPDATA") or "").strip()
+    appdata_root = (
+        Path(local_app) / "oneByone" / "BreezeWin"
+        if local_app
+        else Path.home() / "AppData" / "Local" / "oneByone" / "BreezeWin"
+    )
+    candidate_roots: list[Path] = []
+    explicit_home = (source_env.get("BREEZE_WIN_HOME") or "").strip()
+    if explicit_home:
+        candidate_roots.append(Path(explicit_home).expanduser())
+    candidate_roots.extend([root / "work/BreezeWin", appdata_root])
+
+    server_bin: Path | None = None
+    explicit_bin = (source_env.get("BREEZE_SERVER_BIN") or "").strip()
+    if explicit_bin:
+        cand = Path(explicit_bin).expanduser()
+        if cand.is_file():
+            server_bin = cand
+    if server_bin is None:
+        for cand_root in candidate_roots:
+            rt_dir = cand_root / "runtime"
+            if not rt_dir.is_dir():
+                continue
+            for name in ("breeze-server.exe", "breeze-server"):
+                matches = sorted(rt_dir.rglob(name), key=lambda p: len(p.parts))
+                for m in matches:
+                    if m.is_file():
+                        server_bin = m
+                        break
+                if server_bin is not None:
+                    break
+            if server_bin is not None:
+                break
+    if server_bin is None:
+        for name in ("breeze-server.exe", "breeze-server"):
+            which_bin = shutil.which(name)
+            if which_bin:
+                server_bin = Path(which_bin)
+                break
+
+    model_path: Path | None = None
+    explicit_model = (source_env.get("BREEZE_MODEL") or "").strip()
+    if explicit_model:
+        cand = Path(explicit_model).expanduser()
+        if cand.is_file():
+            model_path = cand
+    if model_path is None:
+        search_dirs: list[Path] = []
+        explicit_cache = (source_env.get("BREEZE_WIN_CACHE") or "").strip()
+        if explicit_cache:
+            search_dirs.append(Path(explicit_cache).expanduser())
+        for cand_root in candidate_roots:
+            search_dirs.append(cand_root / "cache")
+        search_dirs.append(root / "work/BreezeWin/bin")
+        for s_dir in search_dirs:
+            if not s_dir.is_dir():
+                continue
+            for gguf in sorted(s_dir.rglob("*.gguf"), key=lambda p: len(p.parts)):
+                try:
+                    if gguf.is_file() and gguf.stat().st_size >= min_gguf_bytes:
+                        model_path = gguf
+                        break
+                except OSError:
+                    continue
+            if model_path is not None:
+                break
+
+    return {"server_bin": server_bin, "model_path": model_path}
+
+
+def _local_tts_launcher_info() -> dict[str, Any]:
+    """Check whether local Breeze TTS launcher scripts and weights exist on this host."""
+    root = _repo_root()
+    if sys.platform == "darwin":
+        venv_python = root / "work/gust-breeze-tts-2-mlx-server/.venv/bin/python"
+        launcher = root / "work/BreezeMLX/bin/launch_server.py"
+        model_installed = _resolve_voice_model_dir() is not None
+        return {
+            "platform": "darwin",
+            "launcher_available": venv_python.is_file() and launcher.is_file(),
+            "model_installed": model_installed,
+            "venv_python": venv_python,
+            "launcher_path": launcher,
+        }
+    if sys.platform == "win32":
+        start_ps1 = root / "work/BreezeWin/start.ps1"
+        assets = _find_win_breeze_assets(root)
+        runtime_installed = assets["server_bin"] is not None
+        return {
+            "platform": "win32",
+            "launcher_available": start_ps1.is_file() and runtime_installed,
+            "runtime_installed": runtime_installed,
+            "model_installed": assets["model_path"] is not None,
+            "launcher_path": start_ps1,
+            "server_bin": assets["server_bin"],
+            "model_path": assets["model_path"],
+        }
+    return {
+        "platform": sys.platform,
+        "launcher_available": False,
+        "model_installed": False,
+    }
+
+
+def _probe_local_tts_health(tts_url: str = "http://127.0.0.1:8080", timeout: float = 0.6) -> dict[str, Any]:
+    """Probe local Breeze 8080 health endpoint without hitting external hosts."""
+    info = _local_tts_launcher_info()
+    norm = _normalize_local_tts_origin(tts_url)
+    if norm is None:
+        return {
+            "online": False,
+            "status": "invalid_url",
+            "url": tts_url,
+            "sample_rate": 24000,
+            "ws_port": 0,
+            "launcher_available": info["launcher_available"],
+            "model_installed": info["model_installed"],
+            "platform": info["platform"],
+        }
+    origin, _host, _port = norm
+    req = urllib.request.Request(f"{origin}/health", method="GET", headers={"Accept": "application/json"})
+    try:
+        with _SAFE_OPENER.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(16_384).decode("utf-8"))
+        status_val = str(data.get("status") or "ok") if isinstance(data, dict) else "ok"
+        return {
+            "online": resp.status == 200 and status_val == "ok",
+            "status": status_val,
+            "url": origin,
+            "sample_rate": int(data.get("sample_rate") or 24000) if isinstance(data, dict) else 24000,
+            "ws_port": int(data.get("ws_port") or 0) if isinstance(data, dict) else 0,
+            "launcher_available": info["launcher_available"],
+            "model_installed": info["model_installed"],
+            "platform": info["platform"],
+        }
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read(4096).decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+        status_str = "loading" if exc.code == 503 and "loading" in body.lower() else "error"
+        return {
+            "online": False,
+            "status": status_str,
+            "url": origin,
+            "sample_rate": 24000,
+            "ws_port": 0,
+            "launcher_available": info["launcher_available"],
+            "model_installed": info["model_installed"],
+            "platform": info["platform"],
+        }
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+        return {
+            "online": False,
+            "status": "offline",
+            "url": origin,
+            "sample_rate": 24000,
+            "ws_port": 0,
+            "launcher_available": info["launcher_available"],
+            "model_installed": info["model_installed"],
+            "platform": info["platform"],
+        }
+
+
+def _start_local_tts_service(tts_url: str = "http://127.0.0.1:8080") -> tuple[int, dict[str, Any]]:
+    """Start local Breeze TTS service in background if installed and not already running."""
+    global _LOCAL_TTS_PROC
+    norm = _normalize_local_tts_origin(tts_url)
+    if norm is None:
+        return 400, {"error": "invalid_local_tts_url", "message": "仅支持本机 loopback 地址 (127.0.0.1 / localhost)"}
+    origin, host, port = norm
+
+    probe = _probe_local_tts_health(origin, timeout=0.5)
+    if probe["online"]:
+        return 200, {**probe, "status": "already_running", "health_url": f"{origin}/health"}
+    if probe["status"] == "loading":
+        return 202, {**probe, "status": "starting", "health_url": f"{origin}/health"}
+
+    with _LOCAL_TTS_LOCK:
+        if _LOCAL_TTS_PROC is not None and _LOCAL_TTS_PROC.poll() is None:
+            return 202, {
+                "status": "starting",
+                "pid": _LOCAL_TTS_PROC.pid,
+                "url": origin,
+                "health_url": f"{origin}/health",
+                "launcher_available": probe["launcher_available"],
+                "model_installed": probe["model_installed"],
+            }
+
+        info = _local_tts_launcher_info()
+        if not info["launcher_available"] or not info["model_installed"]:
+            return 400, {
+                "error": "local_tts_not_installed",
+                "message": "本机尚未就绪 Breeze 运行环境或 4.3GB 模型权重，请先运行下载脚本。",
+                "launcher_available": info["launcher_available"],
+                "model_installed": info["model_installed"],
+                "platform": info["platform"],
+            }
+
+        root = _repo_root()
+        log_path = Path(tempfile.gettempdir()) / "breeze-mlx-server.log"
+        if info["platform"] == "darwin":
+            server_dir = root / "work/gust-breeze-tts-2-mlx-server"
+            env = os.environ.copy()
+            env.setdefault("HF_HOME", str(root / "work/BreezeMLX/cache"))
+            env.setdefault("BREEZE_MLX_CACHE_GB", "1")
+            env.setdefault("BREEZE_MLX_COMPILE", "1")
+            env.setdefault("BREEZE_MLX_FAST_FIRST", "6")
+            env["BREEZE_HOST"] = "127.0.0.1" if host == "localhost" else host
+            env["BREEZE_PORT"] = str(port)
+            cmd = [str(info["venv_python"]), str(info["launcher_path"])]
+            cwd = server_dir
+        else:
+            env = os.environ.copy()
+            env["BREEZE_HOST"] = "127.0.0.1" if host == "localhost" else host
+            env["BREEZE_PORT"] = str(port)
+            cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(info["launcher_path"])]
+            cwd = root
+
+        try:
+            with log_path.open("ab") as log_fp:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(cwd),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                    start_new_session=True,
+                )
+        except OSError as exc:
+            return 500, {"error": "local_tts_spawn_failed", "message": str(exc)}
+
+        _LOCAL_TTS_PROC = proc
+        time.sleep(0.25)
+        exit_code = proc.poll()
+        if exit_code is not None and exit_code != 0:
+            tail = ""
+            try:
+                tail = log_path.read_text(encoding="utf-8", errors="ignore")[-400:]
+            except OSError:
+                pass
+            return 500, {
+                "error": "local_tts_start_failed",
+                "exit_code": exit_code,
+                "log_path": str(log_path),
+                "detail": tail,
+            }
+
+        return 202, {
+            "status": "starting",
+            "pid": proc.pid,
+            "url": origin,
+            "log_path": str(log_path),
+            "health_url": f"{origin}/health",
+            "launcher_available": True,
+            "model_installed": True,
+        }
+
+
+def _detect_local_asr_backends() -> list[str]:
+    """List available ASR backends (configured HTTP endpoint or local Whisper CLIs)."""
+    backends: list[str] = []
+    if os.environ.get("ASR_API_URL", "").strip() or os.environ.get("WHISPER_API_URL", "").strip():
+        backends.append("http_endpoint")
+    for binary in ("mlx_whisper", "whisper", "whisper-cli"):
+        if shutil.which(binary):
+            backends.append(binary)
+    return backends
+
+
+def _audio_ext_for_mime(mime_type: str) -> str:
+    return {
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "audio/wave": ".wav",
+        "audio/webm": ".webm",
+        "audio/ogg": ".ogg",
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
+        "audio/mp4": ".m4a",
+        "audio/m4a": ".m4a",
+    }.get(mime_type, ".wav")
+
+
+def _build_multipart_form(
+    fields: dict[str, str],
+    file_field: str,
+    filename: str,
+    file_bytes: bytes,
+    content_type: str,
+) -> tuple[bytes, str]:
+    """Construct a multipart/form-data payload using Python stdlib only."""
+    boundary = f"----onebyone-{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    for k, v in fields.items():
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+        )
+    chunks.append(
+        (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
+            f'filename="{filename}"\r\nContent-Type: {content_type}\r\n\r\n'
+        ).encode("utf-8")
+    )
+    chunks.append(file_bytes)
+    chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _extract_asr_text(raw_bytes: bytes) -> str:
+    """Extract transcript text from JSON or plain-text ASR response."""
+    decoded = raw_bytes.decode("utf-8", errors="replace").strip()
+    if not decoded:
+        return ""
+    if decoded.startswith("{"):
+        parsed = json.loads(decoded)
+        if isinstance(parsed, dict):
+            return str(parsed.get("text") or parsed.get("transcript") or "").strip()
+    return decoded
+
+
+def _transcribe_via_local_cli(audio_bytes: bytes, ext: str, lang: str) -> tuple[str, str | None, str | None]:
+    """Attempt transcription via locally installed Whisper CLIs."""
+    cli = next((b for b in ("mlx_whisper", "whisper", "whisper-cli") if shutil.which(b)), None)
+    if cli is None:
+        return "", None, None
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        audio_path = tmp_path / f"input{ext}"
+        audio_path.write_bytes(audio_bytes)
+        if cli in {"mlx_whisper", "whisper"}:
+            fmt_flag = "--output-format" if cli == "mlx_whisper" else "--output_format"
+            dir_flag = "--output-dir" if cli == "mlx_whisper" else "--output_dir"
+            cmd = [cli, str(audio_path), fmt_flag, "txt", dir_flag, str(tmp_path)]
+            if lang in {"zh", "en"}:
+                cmd.extend(["--language", lang])
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return "", cli, str(exc)
+            if proc.returncode != 0:
+                return "", cli, (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-300:]
+            txt_file = tmp_path / f"{audio_path.stem}.txt"
+            text_out = txt_file.read_text(encoding="utf-8", errors="ignore").strip() if txt_file.is_file() else proc.stdout.strip()
+            return text_out, cli, None
+
+        cmd = [cli, "-f", str(audio_path), "-nt"]
+        cpp_model = os.environ.get("WHISPER_CPP_MODEL", "").strip()
+        if cpp_model:
+            cmd.extend(["-m", cpp_model])
+        cmd.extend(["-l", lang if lang in {"zh", "en"} else "auto"])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return "", cli, str(exc)
+        if proc.returncode != 0:
+            return "", cli, (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-300:]
+        return proc.stdout.strip(), cli, None
 
 
 def main() -> None:

@@ -95,6 +95,7 @@ if ($PythonCmd -and (Test-Path -LiteralPath $BackendScript)) {
 
     if (-not $BackendUp) {
         $env:TUTOR_ALLOW_DEV_ANON = "1"
+        $env:TUTOR_ALLOW_FILE_ORIGIN = "0"
         $env:TUTOR_PORT = "$TutorPort"
         $BackendOut = Join-Path $env:TEMP "tutor-backend-win.log"
         $BackendErr = Join-Path $env:TEMP "tutor-backend-win.err.log"

@@ -14,6 +14,7 @@ import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BREEZE_WIN_DIR = REPO_ROOT / "work" / "BreezeWin"
@@ -190,6 +191,37 @@ class BreezeWinTests(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    def test_backend_win_launcher_info_detects_cache_gguf_and_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "repo"
+            win_dir = fake_root / "work" / "BreezeWin"
+            rt_dir = win_dir / "runtime"
+            cache_dir = win_dir / "cache"
+            rt_dir.mkdir(parents=True)
+            cache_dir.mkdir(parents=True)
+            (win_dir / "start.ps1").write_text("# stub\n", encoding="utf-8")
+            (rt_dir / "breeze-server.exe").write_bytes(b"MZ")
+            (cache_dir / "breeze-tts-2-q8_0.gguf").write_bytes(b"GGUF" * 32)
+
+            assets = backend_server._find_win_breeze_assets(fake_root, env={}, min_gguf_bytes=16)
+            self.assertEqual(assets["server_bin"], rt_dir / "breeze-server.exe")
+            self.assertEqual(assets["model_path"], cache_dir / "breeze-tts-2-q8_0.gguf")
+
+            with (
+                mock.patch.object(backend_server.sys, "platform", "win32"),
+                mock.patch.object(backend_server, "_repo_root", return_value=fake_root),
+                mock.patch.object(
+                    backend_server,
+                    "_find_win_breeze_assets",
+                    return_value={"server_bin": rt_dir / "breeze-server.exe", "model_path": cache_dir / "breeze-tts-2-q8_0.gguf"},
+                ),
+            ):
+                info = backend_server._local_tts_launcher_info()
+            self.assertEqual(info["platform"], "win32")
+            self.assertTrue(info["launcher_available"])
+            self.assertTrue(info["runtime_installed"])
+            self.assertTrue(info["model_installed"])
 
 
 if __name__ == "__main__":

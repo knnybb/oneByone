@@ -14,14 +14,57 @@ from typing import Any
 STRICT_CATEGORIES = frozenset({"计算机与编程", "理科 · 数理化生", "文科 · 政史地法"})
 
 WATER_WORDS = frozenset({
-    "是", "的", "了", "有", "和", "与", "在", "把", "被", "对", "向", "从", "到",
+    "是", "的", "了", "呢", "啊", "能", "会", "有", "和", "与", "在", "把", "被", "对", "向", "从", "到",
     "因为", "所以", "可以", "能够", "核心", "原理", "概念", "就是", "这个", "那个",
     "什么", "如何", "怎么", "以及", "或者", "如果", "虽然", "但是", "不过", "而且",
     "问题", "方法", "过程", "结果", "内容", "主要", "一般", "通常", "基本", "机制",
     "条件", "原因", "情况", "作用", "影响", "特点", "表现", "部分", "方面", "之间",
+    "觉得", "认为", "知道", "例子",
     "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
     "on", "for", "with", "that", "this", "it",
 })
+
+PROTECTIVE_PREFIXES = ("避免", "防止", "杜绝", "以免", "免于", "不至于")
+
+CONCEPT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "幂等": ("幂等性", "idempotent", "删一次和删两次一样", "执行多次结果一样", "重复删除一致"),
+    "写多读少": ("读少写多", "没人查", "没人读", "无人读取", "懒加载", "按需回源", "推迟到有人读", "无效写"),
+    "先改库": ("先更新数据库", "先写库", "先改数据库", "更新数据库", "先写数据库"),
+    "再删缓存": ("再删除缓存", "删除缓存", "删缓存"),
+    "并发读": ("读请求夹在中间", "并发读取", "读回填", "并发读请求"),
+    "无人读取": ("没人读", "没人查", "没人看"),
+    "没人查": ("没人读", "没人看", "无人读取", "没人来查", "没有读"),
+    "没人读": ("没人查", "没人看", "无人读取", "没人来查"),
+    "旧缓存": ("旧值", "旧数据", "脏数据", "脏值"),
+    "旧值覆盖": ("回填旧值", "旧数据写回", "脏数据", "脏值", "覆盖新值", "覆盖缓存", "写回旧值"),
+    "能力错觉": ("能力幻觉", "假性学会", "看着眼熟"),
+    "识别流利感": ("看着眼熟", "流利感", "识别流利", "fluency"),
+    "主动回忆": ("主动提取", "active recall", "自己回忆"),
+    "费力提取": ("费力思考", "绞尽脑汁", "struggle", "挣扎思考"),
+    "向后看": ("往回看", "回头看", "向后", "retro"),
+    "g不发音": ("g 不发音", "字母g不发音", "字母 g 不发音"),
+    "细致审查": ("逐字审查", "严格审查", "挑刺检查", "放大镜", "审视", "核查"),
+    "极少孤立产生": ("很少孤立", "极少在孤立", "很少单打独斗", "不能闭门造车", "rarely"),
+    "大三和弦": ("大三", "c大三", "c major"),
+    "小三和弦": ("小三", "a小三", "a minor"),
+    "紧张张力": ("紧张", "张力", "悬念"),
+    "解决回家": ("解决", "回家", "回主音", "回主和弦"),
+    "do mi sol": ("1-3-5", "1 3 5", "c e g", "c4 e4 g4"),
+    "三音": ("中间那个音", "mi", "降mi", "三度音", "第三音"),
+    "降半音": ("降低半音", "往下挪半个音", "小三度", "3个半音"),
+    "左右变号": ("异号", "符号变化", "一正一负", "左右异号", "符号翻转", "变号", "导数变号"),
+    "导数不变号": ("没有符号变化", "未变号", "同号", "恒大于零", "一直在上升"),
+    "必要不充分": ("不是极值点", "只是驻点", "不一定", "拐点"),
+    "静摩擦力变小": ("摩擦力变小", "摩擦力减小", "静摩擦减小"),
+    "二力平衡": ("平衡", "mg sin", "下滑分力"),
+    "善意": ("不知情", "无重大过失"),
+    "合理价格": ("合理对价", "市场价", "市价"),
+    "已交付": ("交付", "登记", "现实交付", "拿到手"),
+    "不能要回": ("不能向李四要回", "不能向", "要不回来", "无法要回", "不得要求返还", "不能直接要回", "不能要"),
+    "找张三赔偿": ("找张三索赔", "向张三索赔", "找张三", "张三赔偿"),
+    "可以要回": ("能要回", "能要回来", "可以追回", "有权要回", "要回来"),
+    "未实际交付": ("没交付", "未交付", "仍在张三", "还在张三", "没有真实交付", "不算交付"),
+}
 
 SUBJECT_POLICY_PACKS: dict[str, dict[str, str]] = {
     "计算机与编程": {
@@ -255,12 +298,17 @@ def split_clauses(text: str) -> list[str]:
 def is_keyword_negated(kw: str, clause: str) -> bool:
     if any(m in clause for m in _IGNORANCE_MARKERS):
         return True
-    if len(kw) <= 1 or kw[0] in ("不", "没", "非", "无"):
+    if len(kw) <= 1 or kw[0] in ("不", "没", "非", "无", "未"):
         return False
     idx = clause.find(kw)
     if idx < 0:
         return False
     before = clause[:idx]
+    protective_window = before[-6:]
+    if any(p in protective_window for p in PROTECTIVE_PREFIXES):
+        deny_guard = before[-10:]
+        if not any(d in deny_guard for d in ("不能", "无法", "没有")):
+            return False
     prefix_window = before[-10:]
     if any(p in prefix_window for p in _CAUSAL_DENIAL_PREFIXES):
         return True
@@ -326,21 +374,31 @@ def evaluate_keywords_detailed(
         kw = _normalize_match_text(kw_raw)
         if not kw:
             continue
+        syn_raw = CONCEPT_SYNONYMS.get(kw_raw) or CONCEPT_SYNONYMS.get(kw) or ()
+        variants: list[str] = [kw]
+        for syn in syn_raw:
+            norm_syn = _normalize_match_text(syn)
+            if norm_syn and norm_syn not in variants:
+                variants.append(norm_syn)
+
         found_pos = False
         found_neg = False
         for clause in clauses:
-            if kw in clause:
-                if is_keyword_negated(kw, clause):
-                    found_neg = True
-                else:
-                    found_pos = True
+            for term in variants:
+                if term in clause:
+                    if is_keyword_negated(term, clause):
+                        found_neg = True
+                    else:
+                        found_pos = True
         if not found_pos and not found_neg:
             # Filler-tolerant pass: "函数值必须等于这个极限" should satisfy "函数值等于极限".
-            kw_compact = _compact_for_match(kw)
-            if kw_compact:
+            for term in variants:
+                term_compact = _compact_for_match(term)
+                if not term_compact:
+                    continue
                 for idx, clause in enumerate(clauses):
-                    if kw_compact in compact_clauses[idx]:
-                        if is_keyword_negated(kw, clause):
+                    if term_compact in compact_clauses[idx]:
+                        if is_keyword_negated(term, clause):
                             found_neg = True
                         else:
                             found_pos = True

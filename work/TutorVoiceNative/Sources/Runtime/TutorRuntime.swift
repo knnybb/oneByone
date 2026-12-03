@@ -544,19 +544,22 @@ struct GradingEvaluation: Equatable {
     let negatedHits: [String]
     let partialHits: [String]
     let missingConcepts: [String]
+    let carriedHits: [String]
 
     init(
         accepted: Bool,
         positiveHits: [String],
         negatedHits: [String],
         partialHits: [String]? = nil,
-        missingConcepts: [String] = []
+        missingConcepts: [String] = [],
+        carriedHits: [String] = []
     ) {
         self.accepted = accepted
         self.positiveHits = positiveHits
         self.negatedHits = negatedHits
         self.partialHits = partialHits ?? (accepted ? [] : positiveHits)
         self.missingConcepts = missingConcepts
+        self.carriedHits = carriedHits
     }
 }
 
@@ -590,46 +593,86 @@ struct ScriptedGrader: Grader {
     ]
 
     private static let waterStopKeywords: Set<String> = [
-        "是", "的", "了", "呢", "啊", "能", "会", "有", "在", "和", "与",
-        "因为", "所以", "可以", "例子", "觉得", "认为", "知道", "这个", "那个"
+        "是", "的", "了", "呢", "啊", "能", "会", "有", "在", "和", "与", "把", "被", "对", "向", "从", "到",
+        "因为", "所以", "可以", "能够", "核心", "原理", "概念", "就是", "这个", "那个",
+        "什么", "如何", "怎么", "以及", "或者", "如果", "虽然", "但是", "不过", "而且",
+        "问题", "方法", "过程", "结果", "内容", "主要", "一般", "通常", "基本", "机制",
+        "条件", "原因", "情况", "作用", "影响", "特点", "表现", "部分", "方面", "之间",
+        "觉得", "认为", "知道", "例子",
+        "is", "are", "was", "were", "the", "a", "an", "and", "or", "to", "of", "in",
+        "on", "for", "with", "that", "this", "it"
+    ]
+
+    private static let fillerTokens: [String] = [
+        "必须", "一定要", "应该", "需要", "这个", "那个", "这些", "那些",
+        "的", "了", "是", "会", "能", "要", "就", "都", "也", "而", "且", "并",
+        "把", "被", "对于", "关于", "我们", "它", "其"
     ]
 
     private static let conceptSynonyms: [String: [String]] = [
+        "幂等": ["幂等性", "idempotent", "删一次和删两次一样", "执行多次结果一样", "重复删除一致"],
+        "写多读少": ["读少写多", "没人查", "没人读", "无人读取", "懒加载", "按需回源", "推迟到有人读", "无效写"],
         "先改库": ["先更新数据库", "先写库", "先改数据库", "更新数据库", "先写数据库"],
         "再删缓存": ["再删除缓存", "删除缓存", "删缓存"],
+        "并发读": ["读请求夹在中间", "并发读取", "读回填", "并发读请求"],
         "没人查": ["没人读", "没人看", "无人读取", "没人来查", "没有读"],
         "没人读": ["没人查", "没人看", "无人读取", "没人来查"],
         "无人读取": ["没人读", "没人查", "没人看"],
         "旧缓存": ["旧值", "旧数据", "脏数据", "脏值"],
-        "旧值覆盖": ["覆盖新值", "覆盖缓存", "写回旧值", "覆盖"],
+        "旧值覆盖": ["回填旧值", "旧数据写回", "脏数据", "脏值", "覆盖新值", "覆盖缓存", "写回旧值"],
         "能力错觉": ["能力幻觉", "假性学会", "看着眼熟"],
         "识别流利感": ["看着眼熟", "流利感", "识别流利", "fluency"],
         "主动回忆": ["主动提取", "active recall", "自己回忆"],
         "费力提取": ["费力思考", "绞尽脑汁", "struggle", "挣扎思考"],
         "向后看": ["往回看", "回头看", "向后", "retro"],
         "g不发音": ["g 不发音", "字母g不发音", "字母 g 不发音"],
+        "细致审查": ["逐字审查", "严格审查", "挑刺检查", "放大镜", "审视", "核查"],
+        "极少孤立产生": ["很少孤立", "极少在孤立", "很少单打独斗", "不能闭门造车", "rarely"],
         "大三和弦": ["大三", "c大三", "c major"],
         "小三和弦": ["小三", "a小三", "a minor"],
         "紧张张力": ["紧张", "张力", "悬念"],
         "解决回家": ["解决", "回家", "回主音", "回主和弦"],
         "do mi sol": ["1-3-5", "1 3 5", "c e g", "c4 e4 g4"],
-        "左右变号": ["异号", "符号变化", "一正一负", "左右异号", "符号翻转", "变号"],
+        "三音": ["中间那个音", "mi", "降mi", "三度音", "第三音"],
+        "降半音": ["降低半音", "往下挪半个音", "小三度", "3个半音"],
+        "左右变号": ["异号", "符号变化", "一正一负", "左右异号", "符号翻转", "变号", "导数变号"],
         "导数不变号": ["没有符号变化", "未变号", "同号", "恒大于零", "一直在上升"],
+        "必要不充分": ["不是极值点", "只是驻点", "不一定", "拐点"],
         "静摩擦力变小": ["摩擦力变小", "摩擦力减小", "静摩擦减小", "变小", "减小"],
         "二力平衡": ["平衡", "mg sin", "下滑分力"],
-        "不能要回": ["不能向李四要回", "要不回来", "无法要回", "不得要求返还", "不能要"],
+        "善意": ["不知情", "无重大过失"],
+        "合理价格": ["合理对价", "市场价", "市价"],
+        "已交付": ["交付", "登记", "现实交付", "拿到手"],
+        "不能要回": ["不能向李四要回", "不能向", "要不回来", "无法要回", "不得要求返还", "不能直接要回", "不能要"],
         "找张三赔偿": ["找张三索赔", "向张三索赔", "找张三", "张三赔偿"],
         "可以要回": ["能要回", "能要回来", "可以追回", "有权要回", "要回来"],
         "未实际交付": ["没交付", "未交付", "仍在张三", "还在张三", "没有真实交付", "不算交付"]
     ]
 
+    private static func normalizeMatchText(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "³", with: "^3")
+            .replacingOccurrences(of: "²", with: "^2")
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "‘", with: "'")
+    }
+
+    private static func compactForMatch(_ text: String) -> String {
+        var compact = text
+        for token in fillerTokens {
+            compact = compact.replacingOccurrences(of: token, with: "")
+        }
+        return compact
+    }
+
     func grade(answer: String, expectedKeywords: [String]) -> Bool {
         evaluate(answer: answer, expectedKeywords: expectedKeywords).accepted
     }
 
-    func evaluate(answer: String, expectedKeywords: [String]) -> GradingEvaluation {
+    func evaluate(answer: String, expectedKeywords: [String], priorHits: [String] = []) -> GradingEvaluation {
         let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
+        let lower = Self.normalizeMatchText(trimmed)
         if expectedKeywords.isEmpty {
             let meaningful = trimmed.count >= 2 && !Self.ignoranceMarkers.contains(where: { lower.contains($0) })
             return GradingEvaluation(
@@ -637,14 +680,16 @@ struct ScriptedGrader: Grader {
                 positiveHits: meaningful ? [trimmed] : [],
                 negatedHits: [],
                 partialHits: [],
-                missingConcepts: []
+                missingConcepts: [],
+                carriedHits: []
             )
         }
 
+        var seenKeywords = Set<String>()
         let meaningfulKeywords = expectedKeywords.filter { raw in
-            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard clean.count >= 2 else { return false }
-            return !Self.waterStopKeywords.contains(clean)
+            let clean = Self.normalizeMatchText(raw)
+            guard clean.count >= 2, !Self.waterStopKeywords.contains(clean) else { return false }
+            return seenKeywords.insert(clean).inserted
         }
         guard !meaningfulKeywords.isEmpty else {
             return GradingEvaluation(
@@ -652,17 +697,27 @@ struct ScriptedGrader: Grader {
                 positiveHits: [],
                 negatedHits: [],
                 partialHits: [],
-                missingConcepts: expectedKeywords
+                missingConcepts: expectedKeywords,
+                carriedHits: []
             )
         }
 
+        let priorNorm = Set(priorHits.map { Self.normalizeMatchText($0) }.filter { !$0.isEmpty })
         let clauses = Self.splitClauses(lower)
+        let compactClauses = clauses.map { Self.compactForMatch($0) }
         var positiveHits: [String] = []
+        var carriedHits: [String] = []
         var negatedHits: [String] = []
 
         for keyword in meaningfulKeywords {
-            let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let variants = [kw] + (Self.conceptSynonyms[kw] ?? [])
+            let kw = Self.normalizeMatchText(keyword)
+            var variants = [kw]
+            for syn in (Self.conceptSynonyms[keyword] ?? Self.conceptSynonyms[kw] ?? []) {
+                let normSyn = Self.normalizeMatchText(syn)
+                if !normSyn.isEmpty && !variants.contains(normSyn) {
+                    variants.append(normSyn)
+                }
+            }
             var foundPositive = false
             var foundNegated = false
 
@@ -676,14 +731,31 @@ struct ScriptedGrader: Grader {
                 }
             }
 
+            if !foundPositive && !foundNegated {
+                for term in variants {
+                    let termCompact = Self.compactForMatch(term)
+                    guard !termCompact.isEmpty else { continue }
+                    for (idx, clause) in clauses.enumerated() where compactClauses[idx].contains(termCompact) {
+                        if Self.isKeywordNegated(term, in: clause) {
+                            foundNegated = true
+                        } else {
+                            foundPositive = true
+                        }
+                    }
+                }
+            }
+
             if foundPositive {
                 positiveHits.append(keyword)
+            } else if priorNorm.contains(kw) {
+                carriedHits.append(keyword)
             } else if foundNegated {
                 negatedHits.append(keyword)
             }
         }
 
         let total = meaningfulKeywords.count
+        let hitCount = positiveHits.count + carriedHits.count
         let requiredHits: Int
         if total <= 1 {
             requiredHits = 1
@@ -693,17 +765,19 @@ struct ScriptedGrader: Grader {
             requiredHits = max(2, Int(ceil(Double(total) * 0.6)))
         }
 
-        let accepted = positiveHits.count >= requiredHits
-            && (negatedHits.isEmpty || positiveHits.count == total)
-        let missing = meaningfulKeywords.filter { !positiveHits.contains($0) }
-        let partial = accepted ? [] : positiveHits
+        let accepted = hitCount >= requiredHits
+            && (negatedHits.isEmpty || hitCount == total)
+        let missing = meaningfulKeywords.filter { !positiveHits.contains($0) && !carriedHits.contains($0) }
+        let combinedHits = positiveHits + carriedHits
+        let partial = accepted ? [] : combinedHits
 
         return GradingEvaluation(
             accepted: accepted,
             positiveHits: positiveHits,
             negatedHits: negatedHits,
             partialHits: partial,
-            missingConcepts: missing
+            missingConcepts: missing,
+            carriedHits: carriedHits
         )
     }
 
@@ -1204,7 +1278,11 @@ struct ScriptedLessonPolicy: LessonPolicy {
                 )
             }
 
-            let evaluation = evaluateGrading(answer: context.studentAnswer, expectedKeywords: quiz.expectedKeywords)
+            let evaluation = evaluateGrading(
+                answer: context.studentAnswer,
+                expectedKeywords: quiz.expectedKeywords,
+                priorHits: context.recentPartialHits
+            )
             let accepted = evaluation.accepted
             base.accepted = accepted
             base.partialHits = evaluation.partialHits
@@ -1314,7 +1392,11 @@ struct ScriptedLessonPolicy: LessonPolicy {
             )
         }
 
-        let evaluation = evaluateGrading(answer: context.studentAnswer, expectedKeywords: step.expectedKeywords)
+        let evaluation = evaluateGrading(
+            answer: context.studentAnswer,
+            expectedKeywords: step.expectedKeywords,
+            priorHits: context.recentPartialHits
+        )
         let accepted = evaluation.accepted
         base.accepted = accepted
         base.partialHits = evaluation.partialHits
@@ -1403,9 +1485,9 @@ struct ScriptedLessonPolicy: LessonPolicy {
         return guardian.validate(base, context: context)
     }
 
-    private func evaluateGrading(answer: String, expectedKeywords: [String]) -> GradingEvaluation {
+    private func evaluateGrading(answer: String, expectedKeywords: [String], priorHits: [String] = []) -> GradingEvaluation {
         if let scripted = grader as? ScriptedGrader {
-            return scripted.evaluate(answer: answer, expectedKeywords: expectedKeywords)
+            return scripted.evaluate(answer: answer, expectedKeywords: expectedKeywords, priorHits: priorHits)
         }
         let ok = grader.grade(answer: answer, expectedKeywords: expectedKeywords)
         let lower = answer.lowercased()

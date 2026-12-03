@@ -56,21 +56,41 @@ extension PlatformStateStore {
         )
     }
 
-    /// Default sync endpoint: the managed loopback backend (`127.0.0.1:8787`).
+    /// Default sync endpoint: configured HTTPS remote backend or managed loopback backend (`127.0.0.1:8787`).
     static func defaultSyncEndpoint(settings: VoiceSettings? = nil) -> URL? {
         if let raw = settings?.agentTurnEndpoint.trimmingCharacters(in: .whitespacesAndNewlines),
            !raw.isEmpty,
            let url = URL(string: raw),
-           let scheme = url.scheme?.lowercased(),
-           scheme == "http" || scheme == "https",
-           let host = url.host,
-           (host == "127.0.0.1" || host == "localhost") {
+           isSecureOrLoopback(url) {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             components?.path = "/v1/state/sync"
             components?.query = nil
             return components?.url
         }
         return URL(string: "http://127.0.0.1:8787/v1/state/sync")
+    }
+
+    /// Merges server-authoritative snapshot with non-overlapping local course records so 409 conflict
+    /// resolution never discards progress/transcripts/custom courses recorded offline in other subjects.
+    static func mergePersistedStates(local: PersistedPlatformState, server: PersistedPlatformState) -> PersistedPlatformState {
+        var merged = server
+        for (courseID, modules) in local.enabledModulesByCourse where merged.enabledModulesByCourse[courseID] == nil {
+            merged.enabledModulesByCourse[courseID] = modules
+        }
+        for (courseID, progress) in local.progressByCourse where merged.progressByCourse[courseID] == nil {
+            merged.progressByCourse[courseID] = progress
+        }
+        for (courseID, entries) in local.dialogueByCourse where merged.dialogueByCourse[courseID] == nil {
+            merged.dialogueByCourse[courseID] = entries
+        }
+        for (courseID, genes) in local.errorGeneByCourse where merged.errorGeneByCourse[courseID] == nil {
+            merged.errorGeneByCourse[courseID] = genes
+        }
+        let existingCourseIDs = Set(merged.customCourses.map(\.id))
+        for custom in local.customCourses where !existingCourseIDs.contains(custom.id) {
+            merged.customCourses.append(custom)
+        }
+        return merged
     }
 
     private static func makeRequest(
@@ -257,6 +277,9 @@ extension PlatformStateStore {
             guard forceAdoptServer || !hasLocalSnapshot || serverVersion > localVersion else {
                 DispatchQueue.main.async { completion(.upToDate(version: localVersion)) }
                 return
+            }
+            if forceAdoptServer, let localState = current {
+                decoded = mergePersistedStates(local: localState, server: decoded)
             }
             decoded.stateSyncVersion = serverVersion
             save(decoded, to: stateFileURL)

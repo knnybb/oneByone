@@ -24,6 +24,7 @@ echo "=== 2. 打包 macOS Breeze MLX 启动与模型下载脚本包 ==="
 rm -f "$STARTER_TGZ"
 tar -czf "$STARTER_TGZ" -C "$ROOT" \
   work/BreezeMLX/bin/launch_server.py \
+  work/BreezeMLX/setup_server.sh \
   work/BreezeMLX/start.command \
   work/BreezeMLX/start.sh \
   work/BreezeMLX/download_model.sh \

@@ -91,23 +91,39 @@ class WebUIRound5GateTests(unittest.TestCase):
         self.assertEqual(ext_scripts, [], f"Web HTML 不得依赖外网 CDN script: {ext_scripts}")
         self.assertEqual(ext_links, [], f"Web HTML 不得依赖外网 CDN stylesheet: {ext_links}")
 
-        # 确认前 4 轮核心协议端点全接入
+        # 确认前 4 轮核心协议端点与 Web 语音升级特性全接入
         for marker in (
             "/v1/lesson/turn",
             "/v1/lesson/plan",
             "/v1/state/sync",
+            "/v1/asr/transcribe",
+            "/v1/tts/local/start",
+            "speakViaBreezeWebSocket",
+            "createWsolaProcessor",
+            "encodeWavMono16k",
+            "toggleVadBargeIn",
+            "submitCloneVoice",
             "stream: true",
             "mode: 'recap'",
             "runVerificationSandboxEngine",
             "requestGraduatedHint",
             "renderWorkspace",
         ):
-            self.assertIn(marker, html_text, f"Missing expected Round 5 feature marker: {marker}")
+            self.assertIn(marker, html_text, f"Missing expected feature marker: {marker}")
 
     def test_javascript_syntax_check_and_inline_handlers_resolved(self) -> None:
         html_text = PRIMARY_HTML.read_text(encoding="utf-8")
         js_code = _extract_inline_scripts(html_text)
         self.assertGreater(len(js_code), 10_000, "Expected substantial inline JS bundle")
+
+        # 静态检查不得出现动态插值的内联事件处理器（防止 DOM XSS）
+        interpolated_handlers = re.findall(r'on[a-z]+="[^"]*\$\{[^"]*"', html_text, flags=re.I)
+        self.assertEqual(interpolated_handlers, [], f"Found unsafe interpolated inline DOM handlers: {interpolated_handlers}")
+
+        # Chrome 独立应用包装器禁止 --allow-file-access-from-files
+        launch_script = REPO_ROOT / "outputs" / "同桌老师.app" / "Contents" / "MacOS" / "launch"
+        self.assertTrue(launch_script.is_file(), f"Missing {launch_script}")
+        self.assertNotIn("--allow-file-access-from-files", launch_script.read_text(encoding="utf-8"))
 
         # 静态检查所有 onclick="fn(...)" 调用的目标函数均已定义
         called_handlers = set(re.findall(r'onclick="([A-Za-z_][A-Za-z0-9_]*)\s*\(', html_text))
@@ -236,7 +252,7 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 
 vm.runInNewContext(
-  jsCode + "\n; globalThis.__export = { COURSES, state, evaluateAnswerDetailed, scriptedTurnDecide, clearGraduatedClues, requestGraduatedHint, publishBoard, advanceBoardRevealAlongPlan, revealEntireBoard, renderWorkspace, runVerificationSandboxEngine, curCourse, curStep, selectCourse };",
+  jsCode + "\n; globalThis.__export = { COURSES, state, evaluateAnswerDetailed, scriptedTurnDecide, clearGraduatedClues, requestGraduatedHint, publishBoard, advanceBoardRevealAlongPlan, revealEntireBoard, renderWorkspace, renderErrorGeneBar, runVerificationSandboxEngine, curCourse, curStep, selectCourse, createWsolaProcessor, timeStretchInt16PCM, encodeWavMono16k, uint8ToBase64, buildEffectiveVoiceInstruction, VOICE_TONE_PRESETS, applyVoiceTonePreset };",
   sandbox
 );
 const api = sandbox.__export;
@@ -315,6 +331,51 @@ assert.ok(badStrategy.traceLines.join('\n').includes('delete-cache-first'));
 assert.ok(goodStrategy.traceLines.join('\n').includes('delayed-double-delete'));
 assert.strictEqual(badStrategy.matched, false);
 assert.strictEqual(goodStrategy.matched, true);
+
+// 8. WSOLA 保调变速、16kHz WAV 编码与学科自适应语气指令
+const sine24k = new Int16Array(24000);
+for (let i = 0; i < sine24k.length; i++) {
+  sine24k[i] = Math.round(Math.sin((2 * Math.PI * 220 * i) / 24000) * 12000);
+}
+const sameLen = api.timeStretchInt16PCM(sine24k, 1.0, 24000);
+assert.strictEqual(sameLen.length, sine24k.length, '1.0x 应无损直通');
+const slower = api.timeStretchInt16PCM(sine24k, 0.8, 24000);
+assert.ok(slower.length > sine24k.length * 1.15 && slower.length < sine24k.length * 1.35, `0.8x 应显著拉长: ${slower.length}`);
+const faster = api.timeStretchInt16PCM(sine24k, 1.25, 24000);
+assert.ok(faster.length < sine24k.length * 0.88 && faster.length > sine24k.length * 0.72, `1.25x 应显著缩短: ${faster.length}`);
+
+const f32 = new Float32Array(4800); // 0.1s @ 48kHz
+for (let i = 0; i < f32.length; i++) f32[i] = Math.sin((2 * Math.PI * 440 * i) / 48000) * 0.5;
+const wavBytes = api.encodeWavMono16k([f32], 48000);
+assert.strictEqual(String.fromCharCode(wavBytes[0], wavBytes[1], wavBytes[2], wavBytes[3]), 'RIFF');
+assert.strictEqual(String.fromCharCode(wavBytes[8], wavBytes[9], wavBytes[10], wavBytes[11]), 'WAVE');
+assert.strictEqual(wavBytes.length, 44 + 1600 * 2, '48kHz 0.1s 应重采样为 16kHz 1600 样本');
+const b64 = api.uint8ToBase64(wavBytes);
+assert.ok(b64.startsWith('UklGR'), 'WAV Base64 应以 RIFF 头 UklGR 开头');
+
+api.selectCourse('redis');
+api.applyVoiceTonePreset('warm_tutor');
+assert.ok(api.buildEffectiveVoiceInstruction('解释缓存穿透').includes('Mandarin'));
+api.selectCourse('english');
+assert.ok(api.buildEffectiveVoiceInstruction('Please explain scrutinize').includes('English'));
+
+// 9. DOM XSS 防护：恶意课程/错题 ID 与 errorGene 键名不得生成内联 onclick JS 拼接
+const course = api.curCourse();
+course.wrongQuestions = [
+  { id: "w');throw new Error('xss')//", code: 'XSS-1', question: '测试题目', criteria: '测试标准', streak: 0, resolved: false, dismissed: false, options: [{ letter: 'A', text: '选项', value: "opt');alert(1)//" }] }
+];
+api.state.activeTab = 'questions';
+api.renderWorkspace();
+const qHtml = sandbox.document.getElementById('panelContainer').innerHTML;
+assert.ok(!qHtml.includes('onclick="'), 'questions tab 不应使用动态内联 onclick');
+assert.ok(qHtml.includes('data-action="quizWrongQuestion"'), '应通过 data-action 委派');
+assert.ok(!qHtml.includes("w');throw"), '原始未转义引号不得注入属性');
+
+api.state.errorGeneByCourse[course.id] = { "g');alert(1)//": 2 };
+api.renderErrorGeneBar();
+const geneHtml = sandbox.document.getElementById('errorGeneBar').innerHTML;
+assert.ok(!geneHtml.includes('onclick="'), 'errorGeneBar 不应使用内联 onclick');
+assert.ok(geneHtml.includes('data-action="practiceErrorGene"'));
 
 console.log('WEB_NODE_SANDBOX_OK');
 """

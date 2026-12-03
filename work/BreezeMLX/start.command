@@ -2,9 +2,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PYTHON="$ROOT/work/gust-breeze-tts-2-mlx-server/.venv/bin/python"
+SERVER_DIR="$ROOT/work/gust-breeze-tts-2-mlx-server"
+PYTHON="$SERVER_DIR/.venv/bin/python"
 LAUNCHER="$ROOT/work/BreezeMLX/bin/launch_server.py"
 LOG="/private/tmp/breeze-mlx-server.log"
+
+if [ ! -d "$SERVER_DIR" ] || [ ! -x "$PYTHON" ]; then
+  echo "错误：尚未安装 Breeze MLX 推理服务环境（缺少 $PYTHON）。" >&2
+  echo "请先运行一次安装脚本：" >&2
+  echo "  bash \"$ROOT/work/BreezeMLX/setup_server.sh\"" >&2
+  exit 1
+fi
 
 if curl -fsS --max-time 1 http://127.0.0.1:8080/health >/dev/null 2>&1; then
   echo "Breeze MLX 已在本机运行：http://127.0.0.1:8080/health"

@@ -3346,7 +3346,7 @@ final class Teacher: NSObject, ObservableObject {
         let effectiveSettings = resolvedVoiceSettings(with: directives)
         speechInput.configureBargeIn(usesExternalPlaybackSource: effectiveSettings.providerTrack != "local_breeze_mlx")
         if persistenceEnabled && voiceReplyMode == .autoHandsFree {
-            _ = speechInput.beginBargeInMonitor()
+            _ = speechInput.beginBargeInMonitor(localeIdentifier: currentCourse.speechLocale)
         }
         breezeVoice.speak(text: text, settings: effectiveSettings) { [weak self] in
             Task { @MainActor [weak self] in
@@ -3371,7 +3371,7 @@ final class Teacher: NSObject, ObservableObject {
         let effectiveSettings = resolvedVoiceSettings(with: directives)
         speechInput.configureBargeIn(usesExternalPlaybackSource: effectiveSettings.providerTrack != "local_breeze_mlx")
         if persistenceEnabled && voiceReplyMode == .autoHandsFree {
-            _ = speechInput.beginBargeInMonitor()
+            _ = speechInput.beginBargeInMonitor(localeIdentifier: currentCourse.speechLocale)
         }
         breezeVoice.beginStreamingSpeech(settings: effectiveSettings) { [weak self] in
             Task { @MainActor [weak self] in

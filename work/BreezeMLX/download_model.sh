@@ -7,6 +7,7 @@ SOURCE="hf-mirror"
 IMPORT_PATH=""
 TARGET_MODE="auto"
 CUSTOM_DIR=""
+WITH_SERVER=0
 
 usage() {
   cat <<'EOF'
@@ -20,6 +21,7 @@ oneByone · Breeze-TTS-2-mlx-8bit 本地语音权重一键下载与导入工具
   --import-archive <路径>            导入从 GitHub/Gitee Releases 下载的本地模型目录或压缩包 (.tar.gz/.tgz/.zip)
   --target <auto|repo|app-support>   指定安装位置（默认自动检测仓库目录或 macOS Application Support）
   --dir <自定义目录>                 直接指定缓存根目录
+  --with-server                      下载完成后自动安装/检查 Breeze MLX 推理服务端虚拟环境
   -h, --help                         显示帮助
 EOF
 }
@@ -41,6 +43,10 @@ while [[ $# -gt 0 ]]; do
     --dir)
       CUSTOM_DIR="${2:-}"
       shift 2
+      ;;
+    --with-server)
+      WITH_SERVER=1
+      shift
       ;;
     -h|--help)
       usage
@@ -202,10 +208,22 @@ fi
 echo ""
 echo "✅ 模型安装与校验成功！"
 echo "   快照路径：$SNAP_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "$WITH_SERVER" -eq 1 && -f "$SCRIPT_DIR/setup_server.sh" ]]; then
+  echo ""
+  echo "正在自动配置 Breeze MLX 推理服务环境 (--with-server)..."
+  bash "$SCRIPT_DIR/setup_server.sh"
+fi
 if [[ -n "$REPO_ROOT" ]]; then
-  echo "   下一步可运行本机语音服务（支持网页端连接 http://127.0.0.1:8080）："
+  if [[ ! -x "$REPO_ROOT/work/gust-breeze-tts-2-mlx-server/.venv/bin/python" ]]; then
+    echo ""
+    echo "⚠️ 尚未安装 Breeze MLX 推理服务端（work/gust-breeze-tts-2-mlx-server/.venv）。"
+    echo "   请先运行一次环境安装脚本（仅需执行一次）："
+    echo "   bash \"$REPO_ROOT/work/BreezeMLX/setup_server.sh\""
+  fi
+  echo "   然后运行本机语音服务（支持网页端与原生端连接 http://127.0.0.1:8080）："
   echo "   bash \"$REPO_ROOT/work/BreezeMLX/start.command\""
 else
   echo "   如使用 macOS 原生客户端，打开「同桌老师原生版.app」即可自动识别。"
-  echo "   如配合网页版使用，请克隆仓库后运行：bash work/BreezeMLX/start.command"
+  echo "   如配合本地 8080 语音服务使用，请克隆仓库后先运行：bash work/BreezeMLX/setup_server.sh && bash work/BreezeMLX/start.command"
 fi

@@ -1553,6 +1553,7 @@ final class SpeechInputManager: NSObject, ObservableObject {
     /// Higher RMS gate when playback comes from `AVSpeechSynthesizer` or other non-VPIO sources.
     static let bargeInExternalPlaybackRMSThreshold: Float = 0.032
     private static let bargeInDefaultKeywords = ["等等", "停一下", "停", "没听懂", "不对", "听不懂", "打住", "暂停", "先别讲", "等一下"]
+    private static let bargeInEnglishKeywords = ["wait", "stop", "hold on", "pause", "don't understand", "repeat", "excuse me"]
 
     var currentBargeInConfig: BargeInMonitorConfig {
         let keywords = bargeInKeywords.isEmpty ? Self.bargeInDefaultKeywords : bargeInKeywords
@@ -1994,13 +1995,17 @@ final class SpeechInputManager: NSObject, ObservableObject {
     /// Safety: probes AEC first; refuses to run when acoustic echo cancellation is unavailable,
     /// because the tutor would otherwise hear its own TTS and interrupt itself.
     @discardableResult
-    func beginBargeInMonitor(keywords: [String] = []) -> Bool {
+    func beginBargeInMonitor(keywords: [String] = [], localeIdentifier: String = "zh-CN") -> Bool {
         guard bargeInTask == nil else { return true }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
               SFSpeechRecognizer.authorizationStatus() == .authorized else {
             return false
         }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) ?? SFSpeechRecognizer(),
+        let cleanedLocale = localeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveLocale = cleanedLocale.isEmpty ? "zh-CN" : cleanedLocale
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: effectiveLocale))
+            ?? SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+            ?? SFSpeechRecognizer(),
               recognizer.isAvailable else {
             return false
         }
@@ -2008,7 +2013,13 @@ final class SpeechInputManager: NSObject, ObservableObject {
         let cleaned = keywords
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        bargeInKeywords = cleaned.isEmpty ? Self.bargeInDefaultKeywords : cleaned
+        if !cleaned.isEmpty {
+            bargeInKeywords = cleaned
+        } else if effectiveLocale.lowercased().hasPrefix("en") {
+            bargeInKeywords = Self.bargeInEnglishKeywords + Self.bargeInDefaultKeywords
+        } else {
+            bargeInKeywords = Self.bargeInDefaultKeywords
+        }
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode

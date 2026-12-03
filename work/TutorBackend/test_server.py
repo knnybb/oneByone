@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import os
@@ -12,6 +13,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import server as backend_server
 
@@ -1697,6 +1699,217 @@ class TutorBackendUnitTests(unittest.TestCase):
         )
         self.assertEqual(st_sse, 200)
         self.assertEqual(h_sse.get("access-control-allow-origin"), "null")
+
+    def test_health_includes_local_tts_and_asr_fields(self) -> None:
+        status, _, body = self._raw_request("GET", "/health")
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertIn("local_tts_online", data)
+        self.assertIn("local_tts_status", data)
+        self.assertIn("local_tts_ws_port", data)
+        self.assertIn("asr_backends", data)
+        self.assertIn("asr_available", data)
+        self.assertIsInstance(data["asr_backends"], list)
+
+    def test_local_tts_status_and_start_endpoints(self) -> None:
+        st_unauth, _, _ = self._raw_request("GET", "/v1/tts/local/status")
+        self.assertEqual(st_unauth, 401)
+        st_start_unauth, _, _ = self._raw_request("POST", "/v1/tts/local/start", body=b"{}")
+        self.assertEqual(st_start_unauth, 401)
+
+        class MockBreezeHealthHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/health":
+                    payload = json.dumps({"status": "ok", "sample_rate": 24000, "ws_port": 8081}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        breeze_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockBreezeHealthHandler)
+        breeze_thread = threading.Thread(target=breeze_srv.serve_forever, daemon=True)
+        breeze_thread.start()
+        try:
+            mock_url = f"http://127.0.0.1:{breeze_srv.server_address[1]}"
+            st, _, raw = self._raw_request(
+                "GET",
+                f"/v1/tts/local/status?url={mock_url}",
+                headers={"Authorization": "Bearer test-secret-token"},
+            )
+            self.assertEqual(st, 200)
+            info = json.loads(raw.decode("utf-8"))
+            self.assertTrue(info["online"])
+            self.assertEqual(info["status"], "ok")
+            self.assertEqual(info["ws_port"], 8081)
+
+            st2, _, raw2 = self._raw_request(
+                "POST",
+                "/v1/tts/local/start",
+                body=json.dumps({"url": mock_url}).encode("utf-8"),
+                headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+            )
+            self.assertEqual(st2, 200)
+            info2 = json.loads(raw2.decode("utf-8"))
+            self.assertEqual(info2["status"], "already_running")
+            self.assertTrue(info2["online"])
+        finally:
+            breeze_srv.shutdown()
+            breeze_srv.server_close()
+
+        st_bad, _, raw_bad = self._raw_request(
+            "POST",
+            "/v1/tts/local/start",
+            body=json.dumps({"url": "http://192.168.1.50:8080"}).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+        )
+        self.assertEqual(st_bad, 400)
+        self.assertEqual(json.loads(raw_bad.decode("utf-8"))["error"], "invalid_local_tts_url")
+
+    def test_asr_transcribe_forwards_multipart_blocks_ssrf_and_handles_unconfigured(self) -> None:
+        fake_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+        audio_b64 = base64.b64encode(fake_wav).decode("ascii")
+
+        # 1. SSRF URL must be blocked
+        st_ssrf, _, raw_ssrf = self._raw_request(
+            "POST",
+            "/v1/asr/transcribe",
+            body=json.dumps({
+                "audio_base64": audio_b64,
+                "asr_url": "http://169.254.169.254/latest/meta-data",
+            }).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+        )
+        self.assertEqual(st_ssrf, 400)
+        self.assertEqual(json.loads(raw_ssrf.decode("utf-8"))["error"], "unsafe_upstream_url")
+
+        # 2. Mock local OpenAI-compatible ASR endpoint
+        captured: dict[str, object] = {}
+
+        class MockASRHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or "0")
+                captured["auth"] = self.headers.get("Authorization")
+                captured["ctype"] = self.headers.get("Content-Type")
+                captured["body"] = self.rfile.read(length)
+                resp = json.dumps({"text": "先更新数据库再删除缓存"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        asr_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockASRHandler)
+        asr_thread = threading.Thread(target=asr_srv.serve_forever, daemon=True)
+        asr_thread.start()
+        try:
+            st_ok, _, raw_ok = self._raw_request(
+                "POST",
+                "/v1/asr/transcribe",
+                body=json.dumps({
+                    "audio_base64": audio_b64,
+                    "mime_type": "audio/wav",
+                    "language": "zh-CN",
+                    "asr_url": f"http://127.0.0.1:{asr_srv.server_address[1]}/v1/audio/transcriptions",
+                    "asr_model": "SenseVoiceSmall",
+                    "asr_api_key": "asr-demo-key",
+                }).encode("utf-8"),
+                headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+            )
+            self.assertEqual(st_ok, 200)
+            res_ok = json.loads(raw_ok.decode("utf-8"))
+            self.assertEqual(res_ok["text"], "先更新数据库再删除缓存")
+            self.assertEqual(res_ok["engine"], "http")
+            self.assertEqual(captured.get("auth"), "Bearer asr-demo-key")
+            self.assertIn("multipart/form-data; boundary=", str(captured.get("ctype") or ""))
+            raw_multipart = captured.get("body") or b""
+            self.assertIn(b'name="model"', raw_multipart)
+            self.assertIn(b"SenseVoiceSmall", raw_multipart)
+            self.assertIn(b'name="language"', raw_multipart)
+            self.assertIn(b"zh", raw_multipart)
+            self.assertIn(fake_wav, raw_multipart)
+        finally:
+            asr_srv.shutdown()
+            asr_srv.server_close()
+
+        # 3. Unconfigured ASR returns 503 asr_not_configured
+        with mock.patch("server.shutil.which", return_value=None):
+            st_none, _, raw_none = self._raw_request(
+                "POST",
+                "/v1/asr/transcribe",
+                body=json.dumps({"audio_base64": audio_b64}).encode("utf-8"),
+                headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+            )
+        self.assertEqual(st_none, 503)
+        self.assertEqual(json.loads(raw_none.decode("utf-8"))["error"], "asr_not_configured")
+
+    def test_pinned_opener_blocks_dns_rebinding_to_private_ip(self) -> None:
+        import urllib.error
+        import urllib.request
+
+        req = urllib.request.Request("https://rebind.example.com/v1/chat/completions", method="POST", data=b"{}")
+        with mock.patch(
+            "server.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))],
+        ):
+            with self.assertRaises(urllib.error.URLError):
+                backend_server._SAFE_OPENER.open(req, timeout=2.0)
+
+    def test_anon_mode_blocks_null_origin_cors(self) -> None:
+        os.environ.pop("TUTOR_SESSION_TOKEN", None)
+        os.environ["TUTOR_ALLOW_DEV_ANON"] = "1"
+        os.environ.pop("TUTOR_ALLOW_ANON_NULL_ORIGIN", None)
+        os.environ["TUTOR_ALLOW_FILE_ORIGIN"] = "1"
+
+        self.assertIsNone(backend_server._allowed_cors_origin("null"))
+        self.assertEqual(backend_server._allowed_cors_origin("http://127.0.0.1:8787"), "http://127.0.0.1:8787")
+
+        os.environ["TUTOR_ALLOW_ANON_NULL_ORIGIN"] = "1"
+        self.assertEqual(backend_server._allowed_cors_origin("null"), "null")
+
+        os.environ["TUTOR_SESSION_TOKEN"] = "restored-token"
+        os.environ.pop("TUTOR_ALLOW_ANON_NULL_ORIGIN", None)
+        self.assertEqual(backend_server._allowed_cors_origin("null"), "null")
+
+    def test_asr_transcribe_blocks_loopback_non_asr_path_and_self_ssrf(self) -> None:
+        fake_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+        audio_b64 = base64.b64encode(fake_wav).decode("ascii")
+
+        for bad_loopback in (
+            f"http://127.0.0.1:{self.port}/v1/state/sync",
+            f"http://127.0.0.1:{self.port}/v1/audio/transcriptions",
+            "http://127.0.0.1:6379/keys",
+            "http://localhost:8080/v1/audio/speech",
+        ):
+            st, _, raw = self._raw_request(
+                "POST",
+                "/v1/asr/transcribe",
+                body=json.dumps({"audio_base64": audio_b64, "asr_url": bad_loopback}).encode("utf-8"),
+                headers={"Authorization": "Bearer test-secret-token", "Content-Type": "application/json"},
+            )
+            self.assertEqual(st, 400, f"Should reject unsafe loopback ASR target {bad_loopback}")
+            self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "unsafe_upstream_url")
+
+    def test_pedagogy_grading_parity_synonyms_protective_prefix_and_wei(self) -> None:
+        syn_res = backend_server.evaluate_keywords_detailed("应该先更新数据库再删除缓存", ["先改库", "再删缓存"])
+        self.assertTrue(syn_res["accepted"])
+        self.assertEqual(syn_res["positive"], ["先改库", "再删缓存"])
+
+        prot_res = backend_server.evaluate_keywords_detailed("这样能防止旧值覆盖并且写多读少", ["旧值覆盖", "写多读少"])
+        self.assertTrue(prot_res["accepted"])
+        self.assertEqual(prot_res["negated"], [])
+
+        wei_res = backend_server.evaluate_keywords_detailed("因为还没交到对方手里，未实际交付所以不能要回", ["未实际交付", "不能要回"])
+        self.assertTrue(wei_res["accepted"])
 
 
 if __name__ == "__main__":

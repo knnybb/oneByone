@@ -1199,11 +1199,22 @@ struct FormulaLabView: View {
             Card {
                 LabelView(text: "遮挡式分步公式推导（先开口预测下一步，再点击揭晓）", badge: "防抄答案幻觉", badgeColor: CodexTheme.accent)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("步骤 1：求一阶导数 f'(x) = 3x² - 3 = 3(x + 1)(x - 1)，令 f'(x) = 0 得驻点 x₁ = -1, x₂ = 1")
+                    let isInflection = modeIndex == 0
+                    Text(
+                        isInflection
+                        ? "步骤 1：求一阶导数 f'(x) = 3x²，令 f'(x) = 0 得唯一驻点 x₀ = 0"
+                        : "步骤 1：求一阶导数 f'(x) = 3x² - 3 = 3(x + 1)(x - 1)，令 f'(x) = 0 得驻点 x₁ = -1, x₂ = 1"
+                    )
                         .font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(CodexTheme.textPrimary)
                     Button(action: { revealStep2.toggle() }) {
-                        Text(revealStep2 ? "✅ 步骤 2：列表判别左右符号 — 在 (-∞,-1) 上 f'>0，在 (-1,1) 上 f'<0，符号由正变负" : "🔒 点击揭晓步骤 2（请先用语音说出 x=-1 左右两侧导数符号如何变化）")
+                        let step2RevealedText = isInflection
+                            ? "✅ 步骤 2：列表判别左右符号 — 在 (-∞,0) 上 f'>0，在 (0,+∞) 上 f'>0，左右同号未发生变号"
+                            : "✅ 步骤 2：列表判别左右符号 — 在 (-∞,-1) 上 f'>0，在 (-1,1) 上 f'<0，符号由正变负"
+                        let step2LockedText = isInflection
+                            ? "🔒 点击揭晓步骤 2（请先用语音说出 x=0 左右两侧导数符号是否变号）"
+                            : "🔒 点击揭晓步骤 2（请先用语音说出 x=-1 左右两侧导数符号如何变化）"
+                        Text(revealStep2 ? step2RevealedText : step2LockedText)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(revealStep2 ? CodexTheme.textPrimary : CodexTheme.blue)
                             .padding(.horizontal, 12)
@@ -1214,7 +1225,13 @@ struct FormulaLabView: View {
                     }
                     .buttonStyle(.plain)
                     Button(action: { revealStep3.toggle() }) {
-                        Text(revealStep3 ? "✅ 步骤 3：结论 — x = -1 为极大值点 f(-1)=2；x = 1 为极小值点 f(1)=-2" : "🔒 点击揭晓步骤 3（极值点最终结论）")
+                        let step3RevealedText = isInflection
+                            ? "✅ 步骤 3：结论 — x = 0 导数为零但左右不变号，是水平拐点而非极值点"
+                            : "✅ 步骤 3：结论 — x = -1 为极大值点 f(-1)=2；x = 1 为极小值点 f(1)=-2"
+                        let step3LockedText = isInflection
+                            ? "🔒 点击揭晓步骤 3（水平拐点最终结论）"
+                            : "🔒 点击揭晓步骤 3（极值点最终结论）"
+                        Text(revealStep3 ? step3RevealedText : step3LockedText)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(revealStep3 ? CodexTheme.accent : CodexTheme.blue)
                             .padding(.horizontal, 12)
@@ -1227,6 +1244,10 @@ struct FormulaLabView: View {
                 }
             }
             }
+        }
+        .onChange(of: modeIndex) { _ in
+            revealStep2 = false
+            revealStep3 = false
         }
     }
 }

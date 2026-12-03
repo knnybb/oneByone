@@ -9,22 +9,29 @@ RESOURCES="$CONTENTS/Resources"
 
 mkdir -p "$MACOS" "$RESOURCES"
 
-TOOLCHAIN="/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
-PLUGINS="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
-PLUGIN_SERVER="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server"
+TOOLCHAIN="$(/usr/bin/xcrun --find swiftc)"
+DEVELOPER_DIR="$(/usr/bin/xcode-select -p)"
+PLUGINS="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
+PLUGIN_SERVER="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server"
 SDK="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+ARCH="${ARCH:-$(uname -m)}"
 
 SWIFT_SOURCES=()
 while IFS= read -r file; do
   SWIFT_SOURCES+=("$file")
 done < <(find "$ROOT/Sources" -name '*.swift' | sort)
 
+PLUGIN_FLAGS=()
+if [ -d "$PLUGINS" ] && [ -x "$PLUGIN_SERVER" ]; then
+  PLUGIN_FLAGS=(-external-plugin-path "$PLUGINS#$PLUGIN_SERVER")
+fi
+
 "$TOOLCHAIN" \
   -parse-as-library \
   -O \
-  -target arm64-apple-macosx13.0 \
+  -target "${ARCH}-apple-macosx13.0" \
   -sdk "$SDK" \
-  -external-plugin-path "$PLUGINS#$PLUGIN_SERVER" \
+  "${PLUGIN_FLAGS[@]}" \
   "${SWIFT_SOURCES[@]}" \
   -o "$MACOS/TutorVoice"
 
@@ -74,6 +81,13 @@ if [ -f "$RESOURCES/AppIcon.icns" ]; then
   echo "Icon: $RESOURCES/AppIcon.icns"
 else
   echo "Warning: AppIcon.icns not found in Resources; run the icon generator to add it."
+fi
+
+if [ -n "${CODESIGN_IDENTITY:-}" ]; then
+  /usr/bin/codesign --force --deep --options runtime --sign "$CODESIGN_IDENTITY" "$OUT"
+  echo "Signed with Developer ID: $CODESIGN_IDENTITY"
+else
+  echo "Note: ad-hoc local build (set CODESIGN_IDENTITY to sign for Gatekeeper distribution)"
 fi
 
 echo "Built: $OUT"

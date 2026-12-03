@@ -95,8 +95,8 @@
 - **内置 Markdown `[[双链]]` 笔记工作台（`MarkdownNotesWorkspaceView` + `ObsidianVaultService`）**：支持输入 `[[` 自动补全课程节点与笔记标题、双向链接（Backlinks）与 `#标签` 索引，以及 9 节结构化课堂复盘一键沉淀。
 
 ### 3. 「资料先行 + 自选章节起点」与全科 15 个可插拔模块
-- **智能备课与起点自选**：导入本地 `.md` / `.txt` / `.pdf` / 代码文件或选择内置 **25+ 全学科预置资料包**（四六级、纽约时报百日精读、经济学人、高数/线代、大学物理、高中化生、民法典/刑法、古诗文、地理大气环流、宋代山水画、爵士和声、Redis/OS/算法等）后，可调用 `/v1/lesson/plan` 解析全书章节与先修链，自由选择**从头开讲**或**从任意章节切入**。
-- **可插拔模块栏（`＋ 模块`，共 15 个模块）**：
+- **智能备课与起点自选**：导入本地 `.md` / `.txt` / `.pdf`（原生端支持文本 PDF 与 Apple Vision 离线 OCR）或代码文件，或选择内置 **25+ 全学科大纲引导包**（四六级、纽约时报主题、经济学人、高数/线代、大学物理、高中化生、民法典/刑法、古诗文、地理大气环流、宋代山水画、爵士和声、Redis/OS/算法等）后，可调用 `/v1/lesson/plan` 解析全书章节与先修链，自由选择**从头开讲**或**从任意章节切入**。
+- **可插拔模块栏（macOS 原生端 15 个模块 · Web 单页端 10 个核心/语言/音乐模块 + 5 个预置包）**：
   - **通用核心**：`当前讲解`、`关系图谱`、`错题队列`、`精讲文章`、`Markdown 笔记 / 板书终端`、`学习资料`
   - **英语专项**：`单词检测`（词根拆解、听音拼写）、`英语文章阅读`（双语对照、长难句骨架拆解）
   - **音乐专项**：`乐理学习`（`AVAudioEngine` 实时泛音合成可弹奏键盘 + 五线谱/简谱对照）、`歌曲练习`（60–140 BPM 节拍器 + 视唱跟练）
@@ -182,9 +182,12 @@ python3 work/TutorBackend/server.py
 项目默认优先连接 `http://127.0.0.1:8080/v1/audio/speech`（未启动时自动回退系统/浏览器语音，不影响核心教学）。
 
 #### macOS (Apple Silicon · `Breeze-TTS-2-mlx-8bit`)
-1. **一键下载或导入 8-bit 语音模型权重**（也可直接在原生客户端「设置」中图形化下载）：
+1. **一键安装推理服务环境并下载 8-bit 语音模型权重**（权重也可在原生客户端「设置」中图形化下载）：
 ```bash
-# 默认从 HF-Mirror 国内镜像断点续传下载
+# 首次克隆仓库后，拉取 gust-breeze-tts-2-mlx-server 并安装 .venv 依赖（仅需一次）
+bash work/BreezeMLX/setup_server.sh
+
+# 默认从 HF-Mirror 国内镜像断点续传下载（也可附加 --with-server 一并安装服务端）
 bash work/BreezeMLX/download_model.sh
 
 # 或指定 HuggingFace 官方源 / 导入本地离线压缩包
@@ -217,16 +220,16 @@ work\BreezeWin\start.bat
 当你修改了 Swift 原生源码、`TutorBackend` 逻辑或 Web 单页代码后，可运行以下命令完成全量验证与打包：
 
 ```bash
-# 1. 运行 macOS 原生核心库 Swift 单元测试（106 项测试）
+# 1. 运行 macOS 原生核心库 Swift 单元测试
 swift test --package-path work/TutorVoiceNative
 
-# 2. 运行 Python 后端与 Web JS 沙盒单元测试（48 项测试，含 Node VM 校验）
+# 2. 运行 Python 后端与 Web JS 沙盒单元测试（含 Node VM 校验）
 python3 -m unittest discover -s work/TutorBackend -p "test_*.py" -v
 
 # 3. 运行离线教学状态机、Guardian 与 Cassette 回放回归评测
 python3 work/TutorBackend/run_eval.py
 
-# 4. 重新编译并签名打包至 outputs/同桌老师原生版.app（自动内嵌 TutorBackend）
+# 4. 重新编译本地开发包至 outputs/同桌老师原生版.app（自动内嵌 TutorBackend；默认 ad-hoc 签名，设置 CODESIGN_IDENTITY 可用 Developer ID 签名）
 bash work/TutorVoiceNative/build.sh
 
 # 5. 生成用于 GitHub / Gitee Releases 的分发归档包至 dist/
@@ -274,6 +277,7 @@ oneByone/
 │   │   └── test_web_ui.py                               # Web 单页 JS 逻辑 Node 沙盒门禁测试
 │   ├── BreezeMLX/
 │   │   ├── bin/launch_server.py                         # macOS Breeze-TTS-2 MLX 动态快照解析启动器
+│   │   ├── setup_server.sh                              # macOS Breeze MLX 推理服务端与 .venv 一键安装脚本
 │   │   ├── download_model.sh                            # macOS 一键镜像下载与离线权重导入脚本
 │   │   ├── start.sh                                     # 命令行后台启动脚本
 │   │   └── start.command                                # 双击启动脚本

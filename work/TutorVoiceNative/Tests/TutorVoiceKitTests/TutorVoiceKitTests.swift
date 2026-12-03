@@ -2146,4 +2146,71 @@ final class CloudLLMProviderPresetsTests: XCTestCase {
         let resolvedDstSnap = BreezeServer.snapshotDirectory(in: dstCache)
         XCTAssertTrue(BreezeServer.isCompleteModelSnapshot(resolvedDstSnap, minimumMainWeightsBytes: 10))
     }
+
+    func testScriptedGraderParityPriorHitsFillersProtectiveAndSynonyms() {
+        let grader = ScriptedGrader()
+
+        // 1. Multi-turn R4 partial-hit carryover via priorHits
+        let turn1 = grader.evaluate(answer: "因为先更新数据库", expectedKeywords: ["先改库", "再删缓存"])
+        XCTAssertFalse(turn1.accepted)
+        XCTAssertEqual(turn1.positiveHits, ["先改库"])
+
+        let turn2 = grader.evaluate(
+            answer: "然后再删除缓存",
+            expectedKeywords: ["先改库", "再删缓存"],
+            priorHits: turn1.positiveHits
+        )
+        XCTAssertTrue(turn2.accepted)
+        XCTAssertEqual(turn2.carriedHits, ["先改库"])
+        XCTAssertEqual(turn2.positiveHits, ["再删缓存"])
+
+        // 2. Filler-tolerant matching & protective prefixes
+        let fillerEval = grader.evaluate(answer: "函数值必须等于这个极限", expectedKeywords: ["函数值等于极限"])
+        XCTAssertTrue(fillerEval.accepted)
+
+        let protectiveEval = grader.evaluate(answer: "这样能防止旧值覆盖并且写多读少", expectedKeywords: ["旧值覆盖", "写多读少"])
+        XCTAssertTrue(protectiveEval.accepted)
+        XCTAssertTrue(protectiveEval.negatedHits.isEmpty)
+    }
+
+    func testPlatformStateSyncRemoteHTTPSAndNonDestructiveMerge() {
+        var settings = VoiceSettings()
+        settings.agentTurnEndpoint = "https://tutor.example.com/v1/lesson/turn"
+        let syncURL = PlatformStateStore.defaultSyncEndpoint(settings: settings)
+        XCTAssertEqual(syncURL?.absoluteString, "https://tutor.example.com/v1/state/sync")
+
+        var customCourse = BuiltInCourses.all()[0]
+        customCourse.id = "custom-local"
+        customCourse.name = "Local Course"
+
+        var local = PersistedPlatformState(
+            selectedCourseID: "course-a",
+            voiceReplyMode: .pushToTalk,
+            enabledModulesByCourse: ["course-a": [.current], "course-local": [.current, .notes]],
+            customCourses: [customCourse],
+            dialogueByCourse: ["course-local": [TranscriptEntry(role: "student", content: "本地笔记")]],
+            errorGeneByCourse: ["course-local": ["partial": 2]],
+            stateSyncVersion: 1
+        )
+        local.stateSyncVersion = 1
+
+        let server = PersistedPlatformState(
+            selectedCourseID: "course-server",
+            voiceReplyMode: .autoHandsFree,
+            enabledModulesByCourse: ["course-a": [.current, .files]],
+            customCourses: [],
+            dialogueByCourse: ["course-server": [TranscriptEntry(role: "tutor", content: "云端")]],
+            errorGeneByCourse: ["course-server": ["causal_reversal": 1]],
+            stateSyncVersion: 3
+        )
+
+        let merged = PlatformStateStore.mergePersistedStates(local: local, server: server)
+        XCTAssertEqual(merged.selectedCourseID, "course-server")
+        XCTAssertEqual(merged.stateSyncVersion, 3)
+        XCTAssertEqual(merged.enabledModulesByCourse["course-a"], [LearningModule.current, .files])
+        XCTAssertEqual(merged.enabledModulesByCourse["course-local"], [LearningModule.current, .notes])
+        XCTAssertEqual(merged.dialogueByCourse["course-local"]?.first?.content, "本地笔记")
+        XCTAssertEqual(merged.errorGeneByCourse["course-local"]?["partial"], 2)
+        XCTAssertEqual(merged.customCourses.map(\.id), ["custom-local"])
+    }
 }
